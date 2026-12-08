@@ -194,6 +194,11 @@ export class MemoryStore implements Store {
     this.equitySnapshots.push({ time, equity });
   }
 
+  async getLatestEquitySnapshotTime(): Promise<string | null> {
+    const times = this.equitySnapshots.map((s) => s.time).sort();
+    return times.length ? times[times.length - 1] : null;
+  }
+
   async upsertDailyPnl(date: string, equity: number): Promise<void> {
     const existing = this.dailyPnl.get(date);
     if (existing) existing.end = equity;

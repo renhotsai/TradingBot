@@ -70,6 +70,24 @@ export function completedCandles(
   return candles.filter((c) => new Date(c.time).getTime() <= cutoff);
 }
 
+/**
+ * Equity snapshots feed the dashboard chart, which doesn't need minute
+ * resolution: one row per tick would be ~1,440 rows/day on the free Neon plan.
+ */
+export const EQUITY_SNAPSHOT_INTERVAL_MS = 15 * 60_000;
+
+/**
+ * Whether this tick should write an equity snapshot: at least
+ * EQUITY_SNAPSHOT_INTERVAL_MS since the last one, or the first tick of a new
+ * trading day, so every day's chart starts with its own point.
+ */
+export function shouldSnapshotEquity(lastSnapshot: string | null, now: Date): boolean {
+  if (!lastSnapshot) return true;
+  const last = new Date(lastSnapshot);
+  if (now.getTime() - last.getTime() >= EQUITY_SNAPSHOT_INTERVAL_MS) return true;
+  return tradingDate(last) !== tradingDate(now);
+}
+
 /** Calendar date in the exchange's timezone, for daily P&L bucketing. */
 export function tradingDate(now: Date): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -191,7 +209,10 @@ export class TradingEngine {
 
     // ---- Phase 3: accounting + heartbeat ----
     try {
-      await this.store.insertEquitySnapshot(now.toISOString(), account.equity);
+      const lastSnapshot = await this.store.getLatestEquitySnapshotTime();
+      if (shouldSnapshotEquity(lastSnapshot, now)) {
+        await this.store.insertEquitySnapshot(now.toISOString(), account.equity);
+      }
       await this.store.upsertDailyPnl(tradingDate(now), account.equity);
     } catch (e) {
       report.errors.push(`accounting: ${message(e)}`);

@@ -1,5 +1,5 @@
 import { randomUUID } from "crypto";
-import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { getDb, schema } from "./index";
 import type {
@@ -149,6 +149,15 @@ export class DbStore implements Store {
     await this.db
       .insert(schema.equitySnapshots)
       .values({ time: new Date(time), equity });
+  }
+
+  async getLatestEquitySnapshotTime(): Promise<string | null> {
+    const [row] = await this.db
+      .select({ time: schema.equitySnapshots.time })
+      .from(schema.equitySnapshots)
+      .orderBy(desc(schema.equitySnapshots.time))
+      .limit(1);
+    return row?.time.toISOString() ?? null;
   }
 
   async upsertDailyPnl(date: string, equity: number): Promise<void> {

@@ -59,3 +59,14 @@ describe("DbStore tick lock", () => {
     expect(rows[0].lock_owner).toBe(b);
   });
 });
+
+describe("DbStore equity snapshots", () => {
+  it("returns the time of the newest snapshot, or null when there is none", async () => {
+    const { store } = await freshStore();
+    expect(await store.getLatestEquitySnapshotTime()).toBeNull();
+
+    await store.insertEquitySnapshot("2026-12-08T15:15:00.000Z", 100_100);
+    await store.insertEquitySnapshot("2026-12-08T15:00:00.000Z", 100_000);
+    expect(await store.getLatestEquitySnapshotTime()).toBe("2026-12-08T15:15:00.000Z");
+  });
+});
