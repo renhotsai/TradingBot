@@ -111,7 +111,11 @@ export class TradingEngine {
     // ---- Phase 0: finish orders a previous tick submitted but never saw
     // through to a filled/rejected outcome. Symbols with an order still
     // in flight after this are skipped below so we never submit a second
-    // order for the same symbol while the first is unresolved. ----
+    // order for the same symbol while the first is unresolved. Orders this
+    // tick submits that don't fill right away are added to the same set
+    // (by openPosition/closePosition), so a later phase can't double up on
+    // them either: e.g. a Phase 1 stop close followed by a Phase 2 exit
+    // signal, which would otherwise flip a long into a short. ----
     const blockedSymbols = await this.reconcilePendingOrders(now, report);
 
     // ---- Phase 0.5: catch any broker position the DB has no record of at
@@ -133,7 +137,7 @@ export class TradingEngine {
         const { position: updated } = updateTrailingStop(position, price);
         const breach = checkStops(updated, price);
         if (breach) {
-          await this.closePosition(instrument, updated, breach, now, report);
+          await this.closePosition(instrument, updated, breach, now, report, blockedSymbols);
         } else {
           await this.store.upsertPosition({ ...updated, lastPrice: price });
         }
@@ -177,6 +181,7 @@ export class TradingEngine {
           account,
           now,
           report,
+          blockedSymbols,
         );
         state.lastBars[instrument.symbol] = latest.time;
       } catch (e) {
@@ -408,11 +413,12 @@ export class TradingEngine {
     account: { equity: number; buyingPower: number },
     now: Date,
     report: TickReport,
+    inFlight: Set<string>,
   ): Promise<void> {
     if (decision === "none") return;
 
     if (decision === "exit") {
-      if (position) await this.closePosition(instrument, position, "signal", now, report);
+      if (position) await this.closePosition(instrument, position, "signal", now, report, inFlight);
       return;
     }
 
@@ -420,7 +426,10 @@ export class TradingEngine {
     if (position && position.direction === decision) return;
 
     if (position && position.direction !== decision) {
-      await this.closePosition(instrument, position, "signal", now, report);
+      await this.closePosition(instrument, position, "signal", now, report, inFlight);
+      // The close is still waiting on a fill: don't open the reverse side
+      // until a later tick has confirmed we're flat.
+      if (inFlight.has(instrument.symbol)) return;
       allPositions = allPositions.filter((p) => p.symbol !== instrument.symbol);
     }
 
@@ -436,7 +445,7 @@ export class TradingEngine {
       return;
     }
 
-    await this.openPosition(instrument, decision, candles, account, now, report);
+    await this.openPosition(instrument, decision, candles, account, now, report, inFlight);
   }
 
   private async openPosition(
@@ -446,6 +455,7 @@ export class TradingEngine {
     account: { equity: number; buyingPower: number },
     now: Date,
     report: TickReport,
+    inFlight: Set<string>,
   ): Promise<void> {
     // Small-account guard: don't add *new* equity exposure below the
     // configured minimum (PDT / leverage reasons — see
@@ -525,6 +535,7 @@ export class TradingEngine {
       await this.finalizePendingOrder(pending, order.filledAvgPrice, order.filledQty ?? qty, now, report);
     } else {
       await this.store.attachBrokerOrderId(pending.id, order.orderId);
+      inFlight.add(instrument.symbol);
       report.actions.push(`${instrument.symbol}: ${side} order submitted, awaiting fill confirmation`);
     }
   }
@@ -535,6 +546,7 @@ export class TradingEngine {
     reason: TradeRecord["exitReason"],
     now: Date,
     report: TickReport,
+    inFlight: Set<string>,
   ): Promise<void> {
     // Confirm with the broker what's actually held before submitting a
     // close — this is what a stale/rounded DB quantity would otherwise
@@ -594,6 +606,7 @@ export class TradingEngine {
       await this.finalizePendingOrder(pending, order.filledAvgPrice, order.filledQty ?? closeQty, now, report);
     } else {
       await this.store.attachBrokerOrderId(pending.id, order.orderId);
+      inFlight.add(instrument.symbol);
       report.actions.push(`${instrument.symbol}: ${side} order submitted to close position, awaiting fill confirmation`);
     }
   }
