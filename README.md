@@ -1,5 +1,7 @@
 # TradingBot
 
+[![CI](https://github.com/renhotsai/tradingbot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/renhotsai/tradingbot/actions/workflows/ci.yml)
+
 A multi-strategy trading bot for [Alpaca Markets](https://alpaca.markets) with a
 read-only monitoring dashboard, built as a single Next.js (TypeScript) project
 designed to run **entirely on free tiers**: Vercel Hobby for the app,
