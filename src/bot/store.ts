@@ -94,6 +94,8 @@ export interface Store {
   deletePosition(symbol: string): Promise<void>;
   insertTrade(trade: TradeRecord): Promise<void>;
   insertEquitySnapshot(time: string, equity: number): Promise<void>;
+  /** Time of the most recent equity snapshot, or null if there is none. */
+  getLatestEquitySnapshotTime(): Promise<string | null>;
   /** Creates today's row on first sight (start = end = equity), then keeps end fresh. */
   upsertDailyPnl(date: string, equity: number): Promise<void>;
   getPendingOrders(): Promise<PendingOrder[]>;

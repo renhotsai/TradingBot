@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { TradingEngine, completedCandles, tradingDate } from "@/bot/engine";
+import { TradingEngine, completedCandles, shouldSnapshotEquity, tradingDate } from "@/bot/engine";
 import { computeAtr } from "@/bot/riskManager";
 import { emaSeries } from "@/bot/strategies/trendFollowing";
 import type { Position } from "@/bot/store";
@@ -434,6 +434,40 @@ describe("TradingEngine.runTick", () => {
     expect(store.equitySnapshots[0].equity).toBe(100_000);
     expect(store.dailyPnl.get(tradingDate(now))).toEqual({ start: 100_000, end: 100_000 });
     expect(store.state.lastHeartbeat).toBe(now.toISOString());
+  });
+
+  it("writes at most one equity snapshot per 15 minutes but keeps daily P&L fresh every tick (#14)", async () => {
+    const minute = (m: number) => new Date(now.getTime() + m * 60_000);
+    for (let m = 0; m < 15; m++) {
+      broker.account = { ...broker.account, equity: 100_000 + m };
+      await engine.runTick(minute(m));
+    }
+    expect(store.equitySnapshots).toEqual([{ time: now.toISOString(), equity: 100_000 }]);
+    expect(store.dailyPnl.get(tradingDate(now))!.end).toBe(100_014);
+
+    await engine.runTick(minute(15));
+    expect(store.equitySnapshots.map((s) => s.time)).toEqual([
+      now.toISOString(),
+      minute(15).toISOString(),
+    ]);
+  });
+});
+
+describe("shouldSnapshotEquity", () => {
+  it("snapshots when there is no previous snapshot", () => {
+    expect(shouldSnapshotEquity(null, now)).toBe(true);
+  });
+
+  it("waits 15 minutes between snapshots within a day", () => {
+    const last = "2026-07-20T18:00:00Z";
+    expect(shouldSnapshotEquity(last, new Date("2026-07-20T18:14:59Z"))).toBe(false);
+    expect(shouldSnapshotEquity(last, new Date("2026-07-20T18:15:00Z"))).toBe(true);
+  });
+
+  it("snapshots on the first tick of a new New York trading day", () => {
+    // 23:59 and 00:01 New York time (EDT, UTC-4), two minutes apart.
+    const last = "2026-07-21T03:59:00Z";
+    expect(shouldSnapshotEquity(last, new Date("2026-07-21T04:01:00Z"))).toBe(true);
   });
 });
 
