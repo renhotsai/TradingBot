@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { TradingEngine, completedCandles, tradingDate } from "@/bot/engine";
 import { computeAtr } from "@/bot/riskManager";
+import { emaSeries } from "@/bot/strategies/trendFollowing";
 import type { Position } from "@/bot/store";
 import { FakeBroker, MemoryStore, makeCandles } from "./helpers";
 
@@ -237,6 +238,73 @@ describe("TradingEngine.runTick", () => {
     expect(store.pendingOrders.size).toBe(0);
     expect(store.trades).toHaveLength(1);
     expect(store.trades[0].exitReason).toBe("hard_stop");
+  });
+
+  it("does not submit a second close in the same tick when a stop close is still pending (#12)", async () => {
+    // Phase 1: the hard stop is breached, but the close order doesn't fill
+    // within the confirmation poll, so the position row stays in the DB.
+    await seed(store, broker, openPosition({ hardStop: 95.4, qty: 100 }));
+    broker.prices.set("SPY", 95.0);
+    broker.noImmediateFill.add("SPY");
+    // Phase 2: the same tick also sees a mean-reversion exit signal on SPY.
+    broker.bars.set(
+      "SPY",
+      makeCandles({ closes: meanRevCloses(100.5), timeframeMinutes: 15, now }),
+    );
+
+    const report = await engine.runTick(now);
+
+    // Only the stop close goes out. A second sell would flip the long short
+    // once both fill.
+    expect(broker.orders).toEqual([{ symbol: "SPY", side: "sell", qty: 100 }]);
+    expect(store.pendingOrders.size).toBe(1);
+    expect([...store.pendingOrders.values()][0].exitReason).toBe("hard_stop");
+    expect(report.errors).toEqual([]);
+  });
+
+  it("waits for a reversal's close to fill before opening the other side", async () => {
+    // Uptrend then collapse, cut at the bar where the 50 EMA crosses below the
+    // 200 EMA: trend following on a long GLD position now wants to go short.
+    const closes: number[] = [];
+    for (let i = 0; i < 250; i++) closes.push(100 + i * 0.5);
+    for (let i = 0; i < 120; i++) closes.push(225 - i * 1.5);
+    let crossEnd = -1;
+    for (let end = 201; end <= closes.length; end++) {
+      const fast = emaSeries(closes.slice(0, end), 50);
+      const slow = emaSeries(closes.slice(0, end), 200);
+      if (fast[fast.length - 1] < slow[slow.length - 1]) {
+        crossEnd = end;
+        break;
+      }
+    }
+    expect(crossEnd).toBeGreaterThan(0);
+    const candles = makeCandles({ closes: closes.slice(0, crossEnd), timeframeMinutes: 240, now });
+    const lastClose = candles[candles.length - 1].close;
+
+    await seed(
+      store,
+      broker,
+      openPosition({
+        symbol: "GLD",
+        strategy: "trend_following",
+        qty: 10,
+        entryPrice: lastClose,
+        hardStop: lastClose - 50, // far away: no stop fires
+        watermark: lastClose,
+        trailAtrMult: 3,
+      }),
+    );
+    broker.bars.set("GLD", candles);
+    broker.prices.set("GLD", lastClose);
+    broker.noImmediateFill.add("GLD");
+
+    const report = await engine.runTick(now);
+
+    // Only the close of the long goes out; the short entry waits for a later
+    // tick, after the close is confirmed.
+    expect(broker.orders).toEqual([{ symbol: "GLD", side: "sell", qty: 10 }]);
+    expect([...store.pendingOrders.values()].map((p) => p.purpose)).toEqual(["close"]);
+    expect(report.errors).toEqual([]);
   });
 
   it("cleans up the pending order record when the broker rejects the order outright", async () => {
