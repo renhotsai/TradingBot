@@ -1,4 +1,6 @@
+import { randomUUID } from "crypto";
 import { and, eq, isNull, lt, or, sql } from "drizzle-orm";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { getDb, schema } from "./index";
 import type {
   BotState,
@@ -12,10 +14,17 @@ import type { Direction } from "@/bot/strategies/types";
 
 const STATE_ID = 1;
 
-/** Postgres-backed store used in production (Neon over HTTP). */
+type Db = PgDatabase<PgQueryResultHKT, typeof schema>;
+
+/**
+ * Postgres-backed store. Production uses Neon over HTTP (the default); tests
+ * pass an in-process Postgres (PGlite) so the real SQL is exercised.
+ */
 export class DbStore implements Store {
-  private get db() {
-    return getDb();
+  constructor(private readonly injectedDb?: Db) {}
+
+  private get db(): Db {
+    return this.injectedDb ?? getDb();
   }
 
   private async ensureStateRow(): Promise<void> {
@@ -49,12 +58,13 @@ export class DbStore implements Store {
       .where(eq(schema.botState.id, STATE_ID));
   }
 
-  async acquireLock(now: Date, ttlSeconds: number): Promise<boolean> {
+  async acquireLock(now: Date, ttlSeconds: number): Promise<string | null> {
     await this.ensureStateRow();
     const until = new Date(now.getTime() + ttlSeconds * 1000);
+    const owner = randomUUID();
     const rows = await this.db
       .update(schema.botState)
-      .set({ lockedUntil: until })
+      .set({ lockedUntil: until, lockOwner: owner })
       .where(
         and(
           eq(schema.botState.id, STATE_ID),
@@ -65,14 +75,14 @@ export class DbStore implements Store {
         ),
       )
       .returning({ id: schema.botState.id });
-    return rows.length > 0;
+    return rows.length > 0 ? owner : null;
   }
 
-  async releaseLock(): Promise<void> {
+  async releaseLock(owner: string): Promise<void> {
     await this.db
       .update(schema.botState)
-      .set({ lockedUntil: null })
-      .where(eq(schema.botState.id, STATE_ID));
+      .set({ lockedUntil: null, lockOwner: null })
+      .where(and(eq(schema.botState.id, STATE_ID), eq(schema.botState.lockOwner, owner)));
   }
 
   async getPositions(): Promise<Position[]> {

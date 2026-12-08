@@ -16,7 +16,8 @@ const STATEMENTS = [
     "last_bars" jsonb NOT NULL,
     "last_heartbeat" timestamp with time zone,
     "last_error" text,
-    "locked_until" timestamp with time zone
+    "locked_until" timestamp with time zone,
+    "lock_owner" text
   )`,
   `CREATE TABLE IF NOT EXISTS "daily_pnl" (
     "date" date PRIMARY KEY NOT NULL,
@@ -76,6 +77,8 @@ const STATEMENTS = [
     "created_at" timestamp with time zone NOT NULL,
     CONSTRAINT "pending_orders_client_order_id_unique" UNIQUE("client_order_id")
   )`,
+  // #13: lock owner token. Nullable, so it is safe to add to a live table.
+  `ALTER TABLE "bot_state" ADD COLUMN IF NOT EXISTS "lock_owner" text`,
 ];
 
 function authorized(req: NextRequest): boolean {

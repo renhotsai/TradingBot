@@ -164,10 +164,10 @@ export class MemoryStore implements Store {
     this.state = { ...state, lastBars: { ...state.lastBars } };
   }
 
-  async acquireLock(): Promise<boolean> {
-    if (this.locked) return false;
+  async acquireLock(): Promise<string | null> {
+    if (this.locked) return null;
     this.locked = true;
-    return true;
+    return "memory-lock";
   }
 
   async releaseLock(): Promise<void> {
