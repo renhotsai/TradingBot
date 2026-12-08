@@ -1,0 +1,12 @@
+{
+  "name": "tradingbot-scheduler",
+  "private": true,
+  "description": "Cloudflare Worker cron that drives the trading bot and reports downtime as GitHub issues.",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev --test-scheduled"
+  },
+  "devDependencies": {
+    "wrangler": "^4.171.1"
+  }
+}

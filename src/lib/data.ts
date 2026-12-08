@@ -3,8 +3,12 @@ import { getDb, hasDatabase, schema } from "@/db";
 import { buildSampleData } from "./sampleData";
 import type { DashboardData } from "./types";
 
-/** Heartbeats older than this mean the scheduler has stopped calling the tick. */
-const OFFLINE_AFTER_MS = 3 * 60_000;
+/**
+ * Heartbeats older than this mean the scheduler has stopped calling the tick.
+ * Off-hours the scheduler ticks every 15 minutes (scheduler/src/schedule.ts),
+ * so allow one full interval plus slack before showing the bot as offline.
+ */
+const OFFLINE_AFTER_MS = 20 * 60_000;
 
 export async function getDashboardData(): Promise<DashboardData> {
   if (!hasDatabase()) return buildSampleData();

@@ -1,0 +1,16 @@
+name = "tradingbot-scheduler"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# Fires every minute; src/schedule.ts decides which minutes actually tick.
+# (The free plan allows 5 cron triggers per account; this uses one.)
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+BOT_URL = "https://trading-bot-weld-phi.vercel.app"
+GITHUB_REPO = "renhotsai/TradingBot"
+
+# Secrets (set by the deploy workflow, or `npx wrangler secret put <NAME>`):
+#   CRON_SECRET         same value as in Vercel
+#   ALERT_GITHUB_TOKEN  fine-grained PAT, this repo only, Issues: read and write
