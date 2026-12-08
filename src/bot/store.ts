@@ -79,9 +79,16 @@ export interface PendingOrder {
 export interface Store {
   getBotState(): Promise<BotState>;
   saveBotState(state: BotState): Promise<void>;
-  /** Returns false when another tick currently holds the lock. */
-  acquireLock(now: Date, ttlSeconds: number): Promise<boolean>;
-  releaseLock(): Promise<void>;
+  /**
+   * Takes the tick lock. Returns an owner token on success, or null when
+   * another tick currently holds an unexpired lock.
+   */
+  acquireLock(now: Date, ttlSeconds: number): Promise<string | null>;
+  /**
+   * Releases the lock only if `owner` still holds it. A tick that overran
+   * its TTL must not clear the lock a newer tick has since taken.
+   */
+  releaseLock(owner: string): Promise<void>;
   getPositions(): Promise<Position[]>;
   upsertPosition(position: Position): Promise<void>;
   deletePosition(symbol: string): Promise<void>;

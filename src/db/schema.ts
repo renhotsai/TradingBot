@@ -88,4 +88,6 @@ export const botState = pgTable("bot_state", {
   lastHeartbeat: timestamp("last_heartbeat", { withTimezone: true }),
   lastError: text("last_error"),
   lockedUntil: timestamp("locked_until", { withTimezone: true }),
+  /** Random token of the tick holding the lock, so it only releases its own. */
+  lockOwner: text("lock_owner"),
 });

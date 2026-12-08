@@ -33,8 +33,8 @@ async function handle(req: NextRequest): Promise<NextResponse> {
   const store = new DbStore();
   const now = new Date();
 
-  const locked = await store.acquireLock(now, LOCK_TTL_SECONDS);
-  if (!locked) {
+  const lockOwner = await store.acquireLock(now, LOCK_TTL_SECONDS);
+  if (!lockOwner) {
     return NextResponse.json(
       { skipped: true, reason: "previous tick still running" },
       { status: 200 },
@@ -59,7 +59,7 @@ async function handle(req: NextRequest): Promise<NextResponse> {
     }
     return NextResponse.json({ error: msg }, { status: 500 });
   } finally {
-    await store.releaseLock().catch(() => {});
+    await store.releaseLock(lockOwner).catch(() => {});
   }
 }
 

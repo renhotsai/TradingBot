@@ -1,0 +1,61 @@
+import { readdirSync, readFileSync } from "fs";
+import path from "path";
+import { PGlite } from "@electric-sql/pglite";
+import { drizzle } from "drizzle-orm/pglite";
+import { beforeEach, describe, expect, it } from "vitest";
+import { schema } from "@/db";
+import { DbStore } from "@/db/store";
+
+/**
+ * Runs DbStore's real SQL against PGlite (Postgres compiled to WASM, in
+ * process), with the schema built from the checked-in drizzle migrations.
+ */
+async function freshStore(): Promise<{ store: DbStore; client: PGlite }> {
+  const client = new PGlite();
+  const dir = path.resolve(__dirname, "../drizzle");
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".sql")).sort()) {
+    await client.exec(readFileSync(path.join(dir, file), "utf8"));
+  }
+  return { store: new DbStore(drizzle(client, { schema })), client };
+}
+
+const TTL = 55;
+const t0 = new Date("2026-12-08T15:00:00Z");
+const later = (s: number) => new Date(t0.getTime() + s * 1000);
+
+describe("DbStore tick lock", () => {
+  let store: DbStore;
+  let client: PGlite;
+
+  beforeEach(async () => {
+    ({ store, client } = await freshStore());
+  });
+
+  it("refuses a second tick while the lock is held, and allows it after release", async () => {
+    const a = await store.acquireLock(t0, TTL);
+    expect(a).toEqual(expect.any(String));
+    expect(await store.acquireLock(later(10), TTL)).toBeNull();
+
+    await store.releaseLock(a!);
+    expect(await store.acquireLock(later(11), TTL)).toEqual(expect.any(String));
+  });
+
+  it("does not let an overrunning tick release a newer tick's lock (#13)", async () => {
+    // Tick A takes the lock, then runs past its 55 s TTL.
+    const a = await store.acquireLock(t0, TTL);
+    // Tick B arrives after A's lock expired and takes it over.
+    const b = await store.acquireLock(later(60), TTL);
+    expect(b).toEqual(expect.any(String));
+    expect(b).not.toBe(a);
+
+    // A finally finishes and releases. That must not clear B's lock...
+    await store.releaseLock(a!);
+
+    // ...so a third tick, while B is still inside its TTL, is refused.
+    expect(await store.acquireLock(later(70), TTL)).toBeNull();
+    const { rows } = await client.query<{ lock_owner: string | null }>(
+      `SELECT lock_owner FROM bot_state WHERE id = 1`,
+    );
+    expect(rows[0].lock_owner).toBe(b);
+  });
+});

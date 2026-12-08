@@ -1,0 +1,1 @@
+ALTER TABLE "bot_state" ADD COLUMN "lock_owner" text;

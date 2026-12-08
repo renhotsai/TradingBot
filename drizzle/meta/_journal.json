@@ -15,6 +15,13 @@
       "when": 1784749947520,
       "tag": "0001_parched_deadpool",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796747111760,
+      "tag": "0002_lock_owner",
+      "breakpoints": true
     }
   ]
 }
