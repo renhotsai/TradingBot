@@ -70,3 +70,25 @@ describe("DbStore equity snapshots", () => {
     expect(await store.getLatestEquitySnapshotTime()).toBe("2026-12-08T15:15:00.000Z");
   });
 });
+
+describe("DbStore restart reset (#31)", () => {
+  it("keeps the first request, survives a tick's saveBotState, and clears on completion", async () => {
+    const { store, client } = await freshStore();
+    await store.requestReset(t0);
+    await store.requestReset(later(30)); // repeat call must not move the request time
+
+    // A tick that read state before the request must not wipe it when saving.
+    await store.saveBotState({ lastBars: {}, lastHeartbeat: later(40).toISOString(), lastError: null, resetRequestedAt: null });
+    expect((await store.getBotState()).resetRequestedAt).toBe(t0.toISOString());
+
+    // A tick holding a stale/cancelled request must not record a baseline.
+    expect(await store.completeReset(later(30).toISOString(), later(60).toISOString(), 1)).toBe(false);
+    expect(await store.completeReset(t0.toISOString(), later(60).toISOString(), 75_000)).toBe(true);
+    expect((await store.getBotState()).resetRequestedAt).toBeNull();
+    const { rows } = await client.query<{ baseline_time: Date; baseline_equity: number }>(
+      `SELECT baseline_time, baseline_equity FROM bot_state WHERE id = 1`,
+    );
+    expect(rows[0].baseline_time.toISOString()).toBe(later(60).toISOString());
+    expect(rows[0].baseline_equity).toBe(75_000);
+  });
+});

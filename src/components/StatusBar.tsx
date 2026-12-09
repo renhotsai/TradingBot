@@ -1,6 +1,6 @@
 "use client";
 
-import { fmtDateTime, fmtMoney } from "@/lib/format";
+import { fmtDateTime, fmtMoney, fmtSignedMoney } from "@/lib/format";
 import type { StatusView } from "@/lib/types";
 
 function Tile({ label, children }: { label: string; children: React.ReactNode }) {
@@ -35,6 +35,18 @@ export default function StatusBar({
         </span>
       </Tile>
       <Tile label="Account equity">{fmtMoney(status.equity)}</Tile>
+      {status.baseline && status.equity !== null && (
+        <Tile label={`Since restart (${fmtMoney(status.baseline.equity)} on ${fmtDateTime(status.baseline.time)})`}>
+          <span
+            style={{
+              color:
+                status.equity >= status.baseline.equity ? "var(--delta-up)" : "var(--delta-down)",
+            }}
+          >
+            {fmtSignedMoney(status.equity - status.baseline.equity)}
+          </span>
+        </Tile>
+      )}
       <Tile label="Open positions">{positionCount}</Tile>
       <Tile label="Last heartbeat">
         <span className="text-base">{fmtDateTime(status.lastHeartbeat)}</span>

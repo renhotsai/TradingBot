@@ -13,9 +13,17 @@ const REASON_LABEL: Record<string, string> = {
   signal: "Signal",
   hard_stop: "Hard stop",
   trail_stop: "Trail stop",
+  reset: "Restart reset",
 };
 
-export default function TradesTable({ trades }: { trades: TradeView[] }) {
+export default function TradesTable({
+  trades,
+  baselineTime,
+}: {
+  trades: TradeView[];
+  /** Trades closed at or before this are from before the restart reset (#31). */
+  baselineTime: string | null;
+}) {
   return (
     <section className="card p-4">
       <h2 className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
@@ -53,6 +61,11 @@ export default function TradesTable({ trades }: { trades: TradeView[] }) {
                 >
                   <td className="py-2 pr-4" style={{ color: "var(--text-secondary)" }}>
                     {fmtDateTime(t.closedAt)}
+                    {baselineTime && t.closedAt <= baselineTime && (
+                      <span className="ml-2 text-xs" style={{ color: "var(--text-muted)" }}>
+                        pre-restart
+                      </span>
+                    )}
                   </td>
                   <td className="py-2 pr-4 font-medium">{t.symbol}</td>
                   <td className="py-2 pr-4" style={{ color: "var(--text-secondary)" }}>

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { AlpacaBroker } from "@/bot/broker";
 import { TradingEngine } from "@/bot/engine";
 import { hasDatabase } from "@/db";
+import { cronAuthorized } from "@/lib/auth";
 import { DbStore } from "@/db/store";
 
 export const dynamic = "force-dynamic";
@@ -10,17 +11,9 @@ export const maxDuration = 60;
 
 const LOCK_TTL_SECONDS = 55;
 
-function authorized(req: NextRequest): boolean {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || secret === "change_me") return false;
-  const header = req.headers.get("authorization");
-  if (header === `Bearer ${secret}`) return true;
-  // Fallback for schedulers that can't set headers.
-  return req.nextUrl.searchParams.get("token") === secret;
-}
 
 async function handle(req: NextRequest): Promise<NextResponse> {
-  if (!authorized(req)) {
+  if (!cronAuthorized(req)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   if (!hasDatabase()) {

@@ -121,7 +121,7 @@ export class TradingEngine {
 
     // Account + clock are prerequisites for everything; failure aborts the tick
     // (the caller records the error and the next scheduled tick retries).
-    const account = await this.broker.getAccount();
+    let account = await this.broker.getAccount();
     const marketOpen = await this.broker.isMarketOpen();
     report.equity = account.equity;
     report.marketOpen = marketOpen;
@@ -164,9 +164,24 @@ export class TradingEngine {
       }
     }
 
+    // ---- Phase 1.5 (#31): restart reset. Close everything through the
+    // normal close path, hold off new entries until the account is flat,
+    // then record the baseline "Since restart" is measured from. ----
+    const resetting = state.resetRequestedAt !== null;
+    let baselineEquity: number | null = null;
+    if (resetting) {
+      try {
+        baselineEquity = await this.runReset(state.resetRequestedAt!, marketOpen, now, report, blockedSymbols);
+        // Phase 3 should snapshot the post-close equity the baseline was taken from.
+        if (baselineEquity !== null) account = { ...account, equity: baselineEquity };
+      } catch (e) {
+        report.errors.push(`reset: ${message(e)}`);
+      }
+    }
+
     // ---- Phase 2: strategy signals on newly completed bars ----
     for (const instrument of INSTRUMENTS) {
-      if (blockedSymbols.has(instrument.symbol)) continue;
+      if (resetting || blockedSymbols.has(instrument.symbol)) continue;
       try {
         if (instrument.assetClass === "equity" && !marketOpen) continue;
 
@@ -210,7 +225,7 @@ export class TradingEngine {
     // ---- Phase 3: accounting + heartbeat ----
     try {
       const lastSnapshot = await this.store.getLatestEquitySnapshotTime();
-      if (shouldSnapshotEquity(lastSnapshot, now)) {
+      if (baselineEquity !== null || shouldSnapshotEquity(lastSnapshot, now)) {
         await this.store.insertEquitySnapshot(now.toISOString(), account.equity);
       }
       await this.store.upsertDailyPnl(tradingDate(now), account.equity);
@@ -559,6 +574,62 @@ export class TradingEngine {
       inFlight.add(instrument.symbol);
       report.actions.push(`${instrument.symbol}: ${side} order submitted, awaiting fill confirmation`);
     }
+  }
+
+  private async runReset(
+    requestedAt: string,
+    marketOpen: boolean,
+    now: Date,
+    report: TickReport,
+    inFlight: Set<string>,
+  ): Promise<number | null> {
+    for (const position of await this.store.getPositions()) {
+      if (inFlight.has(position.symbol)) continue;
+      const instrument = INSTRUMENTS.find((i) => i.symbol === position.symbol);
+      if (!instrument) {
+        report.errors.push(`reset ${position.symbol}: not in INSTRUMENTS, cannot close`);
+        continue;
+      }
+      // Same rule as stops: equity orders wait for the regular session.
+      if (instrument.assetClass === "equity" && !marketOpen) continue;
+      try {
+        await this.closePosition(instrument, position, "reset", now, report, inFlight);
+      } catch (e) {
+        report.errors.push(`reset ${position.symbol}: ${message(e)}`);
+      }
+    }
+
+    // Only flat when the DB, in-flight orders and Alpaca itself all agree.
+    const [positions, pending, brokerPositions] = await Promise.all([
+      this.store.getPositions(),
+      this.store.getPendingOrders(),
+      this.broker.getOpenPositions(),
+    ]);
+    if (positions.length || pending.length || brokerPositions.length) {
+      report.actions.push(
+        `reset: waiting to be flat (${positions.length} DB positions, ${pending.length} pending orders, ` +
+          `${brokerPositions.length} Alpaca positions)`,
+      );
+      // Alpaca positions the bot has no record of (e.g. not adoptable) never
+      // close on their own; surface them so the stuck reset is visible.
+      const known = new Set([...positions, ...pending].map((p) => normalizeSymbol(p.symbol)));
+      const orphans = brokerPositions.filter((bp) => !known.has(normalizeSymbol(bp.symbol)));
+      if (orphans.length) {
+        report.errors.push(
+          `reset blocked: Alpaca holds ${orphans.map((bp) => bp.symbol).join(", ")} with no bot record; ` +
+            `new entries stay paused (DELETE /api/admin/reset cancels)`,
+        );
+      }
+      return null;
+    }
+    // Re-read: closes filled this tick changed equity since the tick started.
+    const { equity } = await this.broker.getAccount();
+    if (!(await this.store.completeReset(requestedAt, now.toISOString(), equity))) {
+      report.actions.push("reset: request was cancelled or replaced during this tick; no baseline recorded");
+      return null;
+    }
+    report.actions.push(`reset: flat, baseline equity ${equity.toFixed(2)}`);
+    return equity;
   }
 
   private async closePosition(

@@ -90,4 +90,9 @@ export const botState = pgTable("bot_state", {
   lockedUntil: timestamp("locked_until", { withTimezone: true }),
   /** Random token of the tick holding the lock, so it only releases its own. */
   lockOwner: text("lock_owner"),
+  /** #31: pending "flatten everything" request from /api/admin/reset. */
+  resetRequestedAt: timestamp("reset_requested_at", { withTimezone: true }),
+  /** #31: when the reset finished flat, and the equity at that moment. */
+  baselineTime: timestamp("baseline_time", { withTimezone: true }),
+  baselineEquity: doublePrecision("baseline_equity"),
 });

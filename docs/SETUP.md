@@ -27,6 +27,15 @@ On a hosted deployment, `GET /api/admin/migrate` (with the cron bearer token)
 runs the same schema setup idempotently (`CREATE TABLE IF NOT EXISTS` /
 `ADD COLUMN IF NOT EXISTS`).
 
+To start over from a clean, flat account (e.g. after an outage), run
+`POST /api/admin/reset` with the same token. It only sets a flag: the next
+ticks close every position through the bot's normal order path (exit reason
+`reset`; equities wait for market hours), open nothing new, and once Alpaca
+shows the account flat they record the baseline the dashboard's
+"Since restart" tile counts from. Older trades stay and are tagged pre-restart. `DELETE /api/admin/reset`
+cancels a pending reset (if Alpaca holds a position the bot cannot close,
+the tick error says so).
+
 ## 3. Run locally
 
 ```bash
@@ -95,6 +104,7 @@ src/bot/store.ts              storage interface used by the engine
 src/db/                       Drizzle schema (positions, trades, pending_orders, …) + Neon store
 src/app/api/cron/tick/        the scheduled bot endpoint (auth + lock + engine)
 src/app/api/admin/migrate/    idempotent hosted schema setup
+src/app/api/admin/reset/      flatten everything and record a new baseline
 src/app/api/…                 dashboard JSON endpoints + CSV exports
 src/components/               dashboard UI (Recharts)
 scheduler/                    Cloudflare Worker: cron, tick cadence, downtime alerts

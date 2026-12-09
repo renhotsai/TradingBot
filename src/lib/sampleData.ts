@@ -138,6 +138,7 @@ export function buildSampleData(): DashboardData {
       lastHeartbeat: new Date(now.getTime() - 40_000).toISOString(),
       lastError: null,
       equity: Math.round(equity * 100) / 100,
+      baseline: null,
     },
     positions,
     trades,

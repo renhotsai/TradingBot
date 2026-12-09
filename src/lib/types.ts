@@ -43,6 +43,8 @@ export interface StatusView {
   lastHeartbeat: string | null;
   lastError: string | null;
   equity: number | null;
+  /** #31: account flat after the restart reset; "Since restart" counts from here. */
+  baseline: { time: string; equity: number } | null;
 }
 
 export interface DashboardData {
