@@ -175,6 +175,10 @@ export class MemoryStore implements Store {
     this.baseline = { time, equity };
   }
 
+  async cancelReset(): Promise<void> {
+    this.state.resetRequestedAt = null;
+  }
+
   async acquireLock(): Promise<string | null> {
     if (this.locked) return null;
     this.locked = true;

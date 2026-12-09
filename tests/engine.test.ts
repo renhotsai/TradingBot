@@ -438,7 +438,10 @@ describe("TradingEngine.runTick", () => {
       broker.bars.set("BTC/USD", breakoutCandles(111, 2000));
       broker.prices.set("BTC/USD", 111);
       await store.requestReset(now);
-      broker.account = { equity: 75_000, buyingPower: 75_000 };
+      const pre = { equity: 74_000, buyingPower: 74_000 };
+      const post = { equity: 75_000, buyingPower: 75_000 };
+      let reads = 0;
+      broker.getAccount = async () => (reads++ === 0 ? pre : post); // equity changes once closes fill
 
       const report = await engine.runTick(now);
 
@@ -448,6 +451,20 @@ describe("TradingEngine.runTick", () => {
       expect(store.positions.size).toBe(0);
       expect(store.state.resetRequestedAt).toBeNull();
       expect(store.baseline).toEqual({ time: now.toISOString(), equity: 75_000 });
+      expect(store.equitySnapshots.at(-1)?.equity).toBe(75_000);
+    });
+
+    it("reports a stuck reset when Alpaca holds a position the bot can't adopt", async () => {
+      // SPY with no bars: adoption fails, so nothing will ever close it.
+      broker.brokerPositions.set("SPY", { symbol: "SPY", side: "long", qty: 5, avgEntryPrice: 100 });
+      await store.requestReset(now);
+
+      const report = await engine.runTick(now);
+      expect(report.errors.some((e) => e.startsWith("reset blocked: Alpaca holds SPY"))).toBe(true);
+      expect(store.baseline).toBeNull();
+
+      await store.cancelReset();
+      expect(store.state.resetRequestedAt).toBeNull();
     });
 
     it("waits for equity closes until the market opens before recording the baseline", async () => {

@@ -95,6 +95,8 @@ export interface Store {
   requestReset(now: Date): Promise<void>;
   /** Records the post-flatten baseline and clears the pending reset request. */
   completeReset(time: string, equity: number): Promise<void>;
+  /** Drops a pending reset request without recording a baseline. */
+  cancelReset(): Promise<void>;
   getPositions(): Promise<Position[]>;
   upsertPosition(position: Position): Promise<void>;
   deletePosition(symbol: string): Promise<void>;

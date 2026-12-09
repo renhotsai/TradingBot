@@ -101,6 +101,13 @@ export class DbStore implements Store {
       .where(eq(schema.botState.id, STATE_ID));
   }
 
+  async cancelReset(): Promise<void> {
+    await this.db
+      .update(schema.botState)
+      .set({ resetRequestedAt: null })
+      .where(eq(schema.botState.id, STATE_ID));
+  }
+
   async getPositions(): Promise<Position[]> {
     const rows = await this.db.select().from(schema.positions);
     return rows.map((r) => ({

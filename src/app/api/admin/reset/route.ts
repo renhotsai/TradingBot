@@ -11,15 +11,24 @@ export const dynamic = "force-dynamic";
  * normal order path (equities wait for market hours) and write the baseline
  * once Alpaca shows the account flat. POST only, so a stray link visit can't
  * trigger it. Calling it again while a reset is pending changes nothing.
+ * DELETE cancels a pending reset (positions already closed stay closed).
  */
 export async function POST(req: NextRequest) {
+  return handle(req, (store) => store.requestReset(new Date()));
+}
+
+export async function DELETE(req: NextRequest) {
+  return handle(req, (store) => store.cancelReset());
+}
+
+async function handle(req: NextRequest, action: (store: DbStore) => Promise<void>) {
   if (!cronAuthorized(req)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   if (!hasDatabase()) {
     return NextResponse.json({ error: "DATABASE_URL is not configured" }, { status: 503 });
   }
-  await new DbStore().requestReset(new Date());
+  await action(new DbStore());
   const [row] = await getDb()
     .select({
       resetRequestedAt: schema.botState.resetRequestedAt,

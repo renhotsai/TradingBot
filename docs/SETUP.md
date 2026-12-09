@@ -32,7 +32,9 @@ To start over from a clean, flat account (e.g. after an outage), run
 ticks close every position through the bot's normal order path (exit reason
 `reset`; equities wait for market hours), open nothing new, and once Alpaca
 shows the account flat they record the baseline the dashboard's
-"Since restart" tile counts from. Older trades stay and are tagged pre-restart.
+"Since restart" tile counts from. Older trades stay and are tagged pre-restart. `DELETE /api/admin/reset`
+cancels a pending reset (if Alpaca holds a position the bot cannot close,
+the tick error says so).
 
 ## 3. Run locally
 
