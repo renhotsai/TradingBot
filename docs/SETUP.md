@@ -78,6 +78,20 @@ labelled `bot-down` when the heartbeat is older than 20 minutes.
    [`.github/workflows/deploy-scheduler.yml`](../.github/workflows/deploy-scheduler.yml)
    deploys with Wrangler and sets the Worker secrets.
 
+If the tick call is rejected (for example a 401 after rotating `CRON_SECRET`
+in Vercel but not in the Worker), it is retried once and then reported in the
+same 15-minute check, so a broken secret alerts within 15 minutes. If the
+alert itself can't be sent (bad `ALERT_GITHUB_TOKEN`), the Worker run fails
+and shows as an error in Cloudflare's Workers logs.
+
+**Test the alert end to end** (do this after changing tokens or the Worker):
+run `cd scheduler && npx wrangler dev --test-scheduled --var CRON_SECRET:wrong`
+with `ALERT_GITHUB_TOKEN` set in `scheduler/.dev.vars`, then
+`curl "http://localhost:8787/__scheduled?time=$(date -d '2026-12-08T03:15:00Z' +%s000)"`.
+The minute-15 time makes it a health-check run; the bad secret gets a 401, and
+a `bot-down` issue should appear. Close it afterwards; the next healthy
+check also closes it.
+
 To deploy by hand instead: `cd scheduler && npx wrangler deploy`, then
 `npx wrangler secret put CRON_SECRET` and `npx wrangler secret put ALERT_GITHUB_TOKEN`.
 

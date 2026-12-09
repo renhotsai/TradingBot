@@ -9,7 +9,7 @@
  *     minutes only matters: /api/status reads the database, and a check in
  *     between ticks would wake Neon and undo the off-hours savings.
  */
-import { assessHealth, decideAlert, type BotStatus } from "./health";
+import { assessHealth, decideAlert, type BotStatus, type Health } from "./health";
 import { GitHubIssues } from "./github";
 import { shouldTick } from "./schedule";
 
@@ -34,15 +34,30 @@ interface Ctx {
 
 export const HEALTH_CHECK_EVERY_MINUTES = 15;
 
-export async function tick(env: Env): Promise<void> {
-  const res = await fetch(`${env.BOT_URL}/api/cron/tick`, {
-    headers: { Authorization: `Bearer ${env.CRON_SECRET}` },
-  });
-  // The tick records its own errors in bot_state; the health check reports them.
-  console.log(`tick: HTTP ${res.status}`);
+async function callTick(env: Env): Promise<string | null> {
+  try {
+    const res = await fetch(`${env.BOT_URL}/api/cron/tick`, {
+      headers: { Authorization: `Bearer ${env.CRON_SECRET}` },
+    });
+    console.log(`tick: HTTP ${res.status}`);
+    return res.ok ? null : `HTTP ${res.status}`;
+  } catch (e) {
+    console.error("tick failed", e);
+    return e instanceof Error ? e.message : String(e);
+  }
 }
 
-export async function checkHealth(env: Env, now: Date): Promise<void> {
+/**
+ * Calls the tick, retrying once so a single blip doesn't page anyone. Returns
+ * a description of the failure, or null on success. A rejected call (e.g. 401
+ * after CRON_SECRET was rotated in Vercel only) leaves no fresh heartbeat, so
+ * the health check below reports it directly instead of waiting for staleness.
+ */
+export async function tick(env: Env): Promise<string | null> {
+  return (await callTick(env)) === null ? null : callTick(env);
+}
+
+export async function checkHealth(env: Env, now: Date, tickFailure: string | null = null): Promise<void> {
   let status: BotStatus | null = null;
   let fetchError: string | undefined;
   try {
@@ -53,7 +68,9 @@ export async function checkHealth(env: Env, now: Date): Promise<void> {
     fetchError = e instanceof Error ? e.message : String(e);
   }
 
-  const health = assessHealth(status, now, fetchError);
+  const health: Health = tickFailure
+    ? { ok: false, reason: `The tick call is failing: ${tickFailure}. Check CRON_SECRET in Vercel and in the Worker.` }
+    : assessHealth(status, now, fetchError);
   const github = new GitHubIssues(env.GITHUB_REPO, env.ALERT_GITHUB_TOKEN);
   const action = decideAlert(health, await github.findOpenIncident(), now);
   if (action.kind === "open") {
@@ -66,15 +83,17 @@ export async function checkHealth(env: Env, now: Date): Promise<void> {
 }
 
 export async function run(env: Env, now: Date): Promise<void> {
-  if (shouldTick(now)) {
-    try {
-      await tick(env);
-    } catch (e) {
-      console.error("tick failed", e);
-    }
-  }
+  let tickFailure: string | null = null;
+  if (shouldTick(now)) tickFailure = await tick(env);
   if (now.getUTCMinutes() % HEALTH_CHECK_EVERY_MINUTES === 0) {
-    await checkHealth(env, now);
+    try {
+      await checkHealth(env, now, tickFailure);
+    } catch (e) {
+      // Alerting itself is broken (bad token, GitHub down): make the run fail
+      // visibly in Cloudflare's logs instead of silently doing nothing.
+      console.error("health check failed, no alert could be sent", e);
+      throw e;
+    }
   }
 }
 

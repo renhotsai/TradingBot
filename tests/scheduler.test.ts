@@ -118,6 +118,48 @@ describe("scheduler: run", () => {
     expect(JSON.parse(String(create?.init?.body)).labels).toEqual(["bot-down"]);
     vi.unstubAllGlobals();
   });
+
+  function stubWith(tickResponses: Response[], githubStatus = 200) {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init?: RequestInit) => {
+        calls.push(`${init?.method ?? "GET"} ${url}`);
+        if (url.endsWith("/api/cron/tick")) return tickResponses.shift() ?? new Response("{}");
+        if (url.endsWith("/api/status")) {
+          return new Response(JSON.stringify({ lastHeartbeat: "2026-12-08T03:14:00Z", lastError: null }));
+        }
+        if (url.startsWith("https://api.github.com")) {
+          return new Response(url.includes("/issues?") ? "[]" : '{"number":7}', { status: githubStatus });
+        }
+        throw new Error(`unexpected ${url}`);
+      }),
+    );
+    return calls;
+  }
+
+  it("opens an alert when the tick keeps getting rejected, even with a fresh heartbeat", async () => {
+    const calls = stubWith([new Response("no", { status: 401 }), new Response("no", { status: 401 })]);
+    await run(env, new Date("2026-12-08T03:15:00Z"));
+    expect(calls).toContain("POST https://api.github.com/repos/owner/repo/issues");
+    vi.unstubAllGlobals();
+  });
+
+  it("does not alert on a single failed tick that succeeds on retry", async () => {
+    const calls = stubWith([new Response("x", { status: 500 })]);
+    await run(env, new Date("2026-12-08T03:15:00Z"));
+    expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
+    vi.unstubAllGlobals();
+  });
+
+  it("fails the run loudly when the alert cannot be sent", async () => {
+    stubWith([new Response("no", { status: 401 }), new Response("no", { status: 401 })], 403);
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(run(env, new Date("2026-12-08T03:15:00Z"))).rejects.toThrow(/GitHub/);
+    expect(err).toHaveBeenCalled();
+    err.mockRestore();
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("scheduler: GitHubIssues", () => {
