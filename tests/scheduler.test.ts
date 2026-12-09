@@ -145,8 +145,8 @@ describe("scheduler: run", () => {
     vi.unstubAllGlobals();
   });
 
-  it("does not alert on a single failed tick that succeeds on retry", async () => {
-    const calls = stubWith([new Response("x", { status: 500 })]);
+  it("does not alert on a single rejected tick that succeeds on retry", async () => {
+    const calls = stubWith([new Response("x", { status: 429 })]);
     await run(env, new Date("2026-12-08T03:15:00Z"));
     expect(calls.filter((c) => c.startsWith("POST"))).toEqual([]);
     vi.unstubAllGlobals();

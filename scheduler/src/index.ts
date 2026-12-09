@@ -40,7 +40,7 @@ async function callTick(env: Env): Promise<string | null> {
       headers: { Authorization: `Bearer ${env.CRON_SECRET}` },
     });
     console.log(`tick: HTTP ${res.status}`);
-    return res.ok ? null : `HTTP ${res.status}`;
+    return res.ok ? null : `HTTP ${res.status}${res.status === 401 ? " (check CRON_SECRET in Vercel and in the Worker)" : ""}`;
   } catch (e) {
     console.error("tick failed", e);
     return e instanceof Error ? e.message : String(e);
@@ -48,13 +48,15 @@ async function callTick(env: Env): Promise<string | null> {
 }
 
 /**
- * Calls the tick, retrying once so a single blip doesn't page anyone. Returns
+ * Calls the tick, retrying once after a network error or 4xx (never a 5xx, which may have run the engine). Returns
  * a description of the failure, or null on success. A rejected call (e.g. 401
  * after CRON_SECRET was rotated in Vercel only) leaves no fresh heartbeat, so
  * the health check below reports it directly instead of waiting for staleness.
  */
 export async function tick(env: Env): Promise<string | null> {
-  return (await callTick(env)) === null ? null : callTick(env);
+  const failure = await callTick(env);
+  // Never retry an HTTP 5xx: the engine may already have placed orders.
+  return failure === null || /^HTTP 5/.test(failure) ? failure : callTick(env);
 }
 
 export async function checkHealth(env: Env, now: Date, tickFailure: string | null = null): Promise<void> {
@@ -69,7 +71,7 @@ export async function checkHealth(env: Env, now: Date, tickFailure: string | nul
   }
 
   const health: Health = tickFailure
-    ? { ok: false, reason: `The tick call is failing: ${tickFailure}. Check CRON_SECRET in Vercel and in the Worker.` }
+    ? { ok: false, reason: `The tick call is failing: ${tickFailure}.` }
     : assessHealth(status, now, fetchError);
   const github = new GitHubIssues(env.GITHUB_REPO, env.ALERT_GITHUB_TOKEN);
   const action = decideAlert(health, await github.findOpenIncident(), now);
