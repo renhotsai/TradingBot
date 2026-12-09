@@ -144,7 +144,8 @@ export class FakeBroker implements Broker {
 }
 
 export class MemoryStore implements Store {
-  state: BotState = { lastBars: {}, lastHeartbeat: null, lastError: null };
+  state: BotState = { lastBars: {}, lastHeartbeat: null, lastError: null, resetRequestedAt: null };
+  baseline: { time: string; equity: number } | null = null;
   positions = new Map<string, Position>();
   trades: TradeRecord[] = [];
   equitySnapshots: { time: string; equity: number }[] = [];
@@ -161,7 +162,17 @@ export class MemoryStore implements Store {
   }
 
   async saveBotState(state: BotState): Promise<void> {
-    this.state = { ...state, lastBars: { ...state.lastBars } };
+    // Like DbStore: resetRequestedAt is owned by requestReset/completeReset.
+    this.state = { ...state, lastBars: { ...state.lastBars }, resetRequestedAt: this.state.resetRequestedAt };
+  }
+
+  async requestReset(now: Date): Promise<void> {
+    this.state.resetRequestedAt ??= now.toISOString();
+  }
+
+  async completeReset(time: string, equity: number): Promise<void> {
+    this.state.resetRequestedAt = null;
+    this.baseline = { time, equity };
   }
 
   async acquireLock(): Promise<string | null> {

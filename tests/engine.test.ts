@@ -428,6 +428,67 @@ describe("TradingEngine.runTick", () => {
     expect(store.trades[0].exitReason).toBe("hard_stop");
   });
 
+  describe("restart reset (#31)", () => {
+    it("closes every position as 'reset', blocks new entries, and records the baseline once flat", async () => {
+      await seed(store, broker, openPosition({ qty: 100 }));
+      await seed(store, broker, openPosition({ symbol: "GLD", strategy: "trend_following", qty: 10, hardStop: 1 }));
+      broker.prices.set("SPY", 97.0);
+      broker.prices.set("GLD", 200);
+      // A fresh BTC breakout signal that would normally open a position.
+      broker.bars.set("BTC/USD", breakoutCandles(111, 2000));
+      broker.prices.set("BTC/USD", 111);
+      await store.requestReset(now);
+      broker.account = { equity: 75_000, buyingPower: 75_000 };
+
+      const report = await engine.runTick(now);
+
+      expect(report.errors).toEqual([]);
+      expect(broker.orders.map((o) => o.symbol).sort()).toEqual(["GLD", "SPY"]);
+      expect(store.trades.map((t) => t.exitReason)).toEqual(["reset", "reset"]);
+      expect(store.positions.size).toBe(0);
+      expect(store.state.resetRequestedAt).toBeNull();
+      expect(store.baseline).toEqual({ time: now.toISOString(), equity: 75_000 });
+    });
+
+    it("waits for equity closes until the market opens before recording the baseline", async () => {
+      await seed(store, broker, openPosition({ qty: 100 }));
+      await seed(store, broker, openPosition({ symbol: "BTC/USD", strategy: "momentum_breakout", qty: 0.5, hardStop: 1 }));
+      broker.prices.set("SPY", 97.0);
+      broker.prices.set("BTC/USD", 100);
+      await store.requestReset(now);
+      broker.marketOpen = false;
+
+      await engine.runTick(now);
+      expect(broker.orders.map((o) => o.symbol)).toEqual(["BTC/USD"]);
+      expect(store.positions.has("SPY")).toBe(true);
+      expect(store.baseline).toBeNull();
+      expect(store.state.resetRequestedAt).not.toBeNull();
+
+      broker.marketOpen = true;
+      await engine.runTick(now);
+      expect(store.positions.size).toBe(0);
+      expect(store.baseline).not.toBeNull();
+    });
+
+    it("does not record the baseline while a reset close is still unfilled", async () => {
+      await seed(store, broker, openPosition({ qty: 100 }));
+      broker.prices.set("SPY", 97.0);
+      broker.noImmediateFill.add("SPY");
+      await store.requestReset(now);
+
+      await engine.runTick(now);
+      expect(store.baseline).toBeNull();
+      const pending = [...store.pendingOrders.values()][0];
+      expect(pending.exitReason).toBe("reset");
+
+      await broker.resolveOrder(pending.brokerOrderId!, 97.0, 100);
+      await engine.runTick(now);
+      expect(store.trades.map((t) => t.exitReason)).toEqual(["reset"]);
+      expect(store.baseline).not.toBeNull();
+      expect(broker.orders).toHaveLength(1);
+    });
+  });
+
   it("records an equity snapshot and daily P&L every tick", async () => {
     await engine.runTick(now);
     expect(store.equitySnapshots).toHaveLength(1);

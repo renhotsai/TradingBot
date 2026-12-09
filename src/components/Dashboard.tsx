@@ -95,7 +95,7 @@ export default function Dashboard() {
 
       <PositionsTable positions={data.positions} />
       <StrategyStats trades={data.trades} />
-      <TradesTable trades={data.trades} />
+      <TradesTable trades={data.trades} baselineTime={data.status.baseline?.time ?? null} />
 
       <footer
         className="pb-4 text-xs"

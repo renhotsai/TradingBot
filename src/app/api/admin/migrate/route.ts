@@ -1,6 +1,7 @@
 import { neon } from "@neondatabase/serverless";
 import { NextRequest, NextResponse } from "next/server";
 import { hasDatabase } from "@/db";
+import { cronAuthorized } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -79,18 +80,15 @@ const STATEMENTS = [
   )`,
   // #13: lock owner token. Nullable, so it is safe to add to a live table.
   `ALTER TABLE "bot_state" ADD COLUMN IF NOT EXISTS "lock_owner" text`,
+  // #31: restart reset request + baseline.
+  `ALTER TABLE "bot_state" ADD COLUMN IF NOT EXISTS "reset_requested_at" timestamp with time zone`,
+  `ALTER TABLE "bot_state" ADD COLUMN IF NOT EXISTS "baseline_time" timestamp with time zone`,
+  `ALTER TABLE "bot_state" ADD COLUMN IF NOT EXISTS "baseline_equity" double precision`,
 ];
 
-function authorized(req: NextRequest): boolean {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || secret === "change_me") return false;
-  const header = req.headers.get("authorization");
-  if (header === `Bearer ${secret}`) return true;
-  return req.nextUrl.searchParams.get("token") === secret;
-}
 
 export async function GET(req: NextRequest) {
-  if (!authorized(req)) {
+  if (!cronAuthorized(req)) {
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   if (!hasDatabase()) {

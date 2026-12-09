@@ -44,6 +44,7 @@ export class DbStore implements Store {
       lastBars: row.lastBars ?? {},
       lastHeartbeat: row.lastHeartbeat?.toISOString() ?? null,
       lastError: row.lastError,
+      resetRequestedAt: row.resetRequestedAt?.toISOString() ?? null,
     };
   }
 
@@ -83,6 +84,21 @@ export class DbStore implements Store {
       .update(schema.botState)
       .set({ lockedUntil: null, lockOwner: null })
       .where(and(eq(schema.botState.id, STATE_ID), eq(schema.botState.lockOwner, owner)));
+  }
+
+  async requestReset(now: Date): Promise<void> {
+    await this.ensureStateRow();
+    await this.db
+      .update(schema.botState)
+      .set({ resetRequestedAt: now })
+      .where(and(eq(schema.botState.id, STATE_ID), isNull(schema.botState.resetRequestedAt)));
+  }
+
+  async completeReset(time: string, equity: number): Promise<void> {
+    await this.db
+      .update(schema.botState)
+      .set({ resetRequestedAt: null, baselineTime: new Date(time), baselineEquity: equity })
+      .where(eq(schema.botState.id, STATE_ID));
   }
 
   async getPositions(): Promise<Position[]> {

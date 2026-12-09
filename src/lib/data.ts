@@ -59,6 +59,10 @@ export async function getDashboardData(): Promise<DashboardData> {
       equity: equityHistory.length
         ? equityHistory[equityHistory.length - 1].equity
         : null,
+      baseline:
+        state?.baselineTime && state.baselineEquity !== null
+          ? { time: state.baselineTime.toISOString(), equity: state.baselineEquity }
+          : null,
     },
     positions: positionRows.map((r) => ({
       symbol: r.symbol,

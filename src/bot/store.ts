@@ -29,7 +29,7 @@ export interface TradeRecord {
   entryPrice: number;
   exitPrice: number;
   pnl: number;
-  exitReason: "signal" | "hard_stop" | "trail_stop";
+  exitReason: "signal" | "hard_stop" | "trail_stop" | "reset";
   entryTime: string;
 }
 
@@ -38,6 +38,8 @@ export interface BotState {
   lastBars: Record<string, string>;
   lastHeartbeat: string | null;
   lastError: string | null;
+  /** Set by the admin reset endpoint; while set, ticks flatten every position. */
+  resetRequestedAt: string | null;
 }
 
 /**
@@ -89,6 +91,10 @@ export interface Store {
    * its TTL must not clear the lock a newer tick has since taken.
    */
   releaseLock(owner: string): Promise<void>;
+  /** Asks the next ticks to flatten everything. No-op if a reset is already pending. */
+  requestReset(now: Date): Promise<void>;
+  /** Records the post-flatten baseline and clears the pending reset request. */
+  completeReset(time: string, equity: number): Promise<void>;
   getPositions(): Promise<Position[]>;
   upsertPosition(position: Position): Promise<void>;
   deletePosition(symbol: string): Promise<void>;

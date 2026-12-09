@@ -164,9 +164,21 @@ export class TradingEngine {
       }
     }
 
+    // ---- Phase 1.5 (#31): restart reset. Close everything through the
+    // normal close path, hold off new entries until the account is flat,
+    // then record the baseline "Since restart" is measured from. ----
+    const resetting = state.resetRequestedAt !== null;
+    if (resetting) {
+      try {
+        await this.runReset(marketOpen, now, report, blockedSymbols);
+      } catch (e) {
+        report.errors.push(`reset: ${message(e)}`);
+      }
+    }
+
     // ---- Phase 2: strategy signals on newly completed bars ----
     for (const instrument of INSTRUMENTS) {
-      if (blockedSymbols.has(instrument.symbol)) continue;
+      if (resetting || blockedSymbols.has(instrument.symbol)) continue;
       try {
         if (instrument.assetClass === "equity" && !marketOpen) continue;
 
@@ -559,6 +571,47 @@ export class TradingEngine {
       inFlight.add(instrument.symbol);
       report.actions.push(`${instrument.symbol}: ${side} order submitted, awaiting fill confirmation`);
     }
+  }
+
+  private async runReset(
+    marketOpen: boolean,
+    now: Date,
+    report: TickReport,
+    inFlight: Set<string>,
+  ): Promise<void> {
+    for (const position of await this.store.getPositions()) {
+      if (inFlight.has(position.symbol)) continue;
+      const instrument = INSTRUMENTS.find((i) => i.symbol === position.symbol);
+      if (!instrument) {
+        report.errors.push(`reset ${position.symbol}: not in INSTRUMENTS, cannot close`);
+        continue;
+      }
+      // Same rule as stops: equity orders wait for the regular session.
+      if (instrument.assetClass === "equity" && !marketOpen) continue;
+      try {
+        await this.closePosition(instrument, position, "reset", now, report, inFlight);
+      } catch (e) {
+        report.errors.push(`reset ${position.symbol}: ${message(e)}`);
+      }
+    }
+
+    // Only flat when the DB, in-flight orders and Alpaca itself all agree.
+    const [positions, pending, brokerPositions] = await Promise.all([
+      this.store.getPositions(),
+      this.store.getPendingOrders(),
+      this.broker.getOpenPositions(),
+    ]);
+    if (positions.length || pending.length || brokerPositions.length) {
+      report.actions.push(
+        `reset: waiting to be flat (${positions.length} DB positions, ${pending.length} pending orders, ` +
+          `${brokerPositions.length} Alpaca positions)`,
+      );
+      return;
+    }
+    // Re-read: closes filled this tick changed equity since the tick started.
+    const { equity } = await this.broker.getAccount();
+    await this.store.completeReset(now.toISOString(), equity);
+    report.actions.push(`reset: flat, baseline equity ${equity.toFixed(2)}`);
   }
 
   private async closePosition(
