@@ -2,6 +2,11 @@ name = "tradingbot-scheduler"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
+# Cron-only Worker: no public URL. This also means no workers.dev subdomain
+# has to be registered on the Cloudflare account before deploying.
+workers_dev = false
+preview_urls = false
+
 # Fires every minute; src/schedule.ts decides which minutes actually tick.
 # (The free plan allows 5 cron triggers per account; this uses one.)
 [triggers]
