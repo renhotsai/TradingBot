@@ -1,44 +1,133 @@
 # TradingBot
 
 [![CI](https://github.com/renhotsai/tradingbot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/renhotsai/tradingbot/actions/workflows/ci.yml)
+[![Deploy scheduler](https://github.com/renhotsai/tradingbot/actions/workflows/deploy-scheduler.yml/badge.svg?branch=main)](https://github.com/renhotsai/tradingbot/actions/workflows/deploy-scheduler.yml)
 
-A multi-strategy trading bot for [Alpaca Markets](https://alpaca.markets) with a
-read-only monitoring dashboard, built as a single Next.js (TypeScript) project
-designed to run **entirely on free tiers**: Vercel Hobby for the app,
-[Neon](https://neon.tech) for Postgres, and a free external scheduler
-([cron-job.org](https://cron-job.org)) to drive the bot.
+A serverless, multi-strategy trading bot for [Alpaca](https://alpaca.markets)
+(paper trading) with a live monitoring dashboard. It runs unattended on free
+tiers only: Vercel, Neon Postgres, Cloudflare Workers and GitHub Actions.
 
-> ⚠️ **This bot places real orders on whatever Alpaca account you point it at.**
-> The default configuration targets Alpaca's **paper trading** API. Test
-> thoroughly on paper before even thinking about live keys. Nothing here is
-> financial advice.
+**Live dashboard:** [trading-bot-weld-phi.vercel.app](https://trading-bot-weld-phi.vercel.app)
 
-## How it works
+![Dashboard](docs/images/dashboard.png)
 
-Vercel is serverless, so there is no long-running loop. Instead the whole bot
-cycle lives in one API route:
+> ⚠️ Paper trading only. The bot places real orders on whatever Alpaca account
+> you point it at, and nothing here is financial advice.
 
+**Stack:** TypeScript, Next.js (App Router), Drizzle ORM, Postgres (Neon),
+Cloudflare Workers, Recharts, Vitest, GitHub Actions.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph CF[Cloudflare Worker]
+        cron["cron, every minute<br/>tick: every min in NYSE hours,<br/>every 15 min otherwise"]
+        health["health check, every 15 min"]
+    end
+
+    subgraph Vercel[Vercel: Next.js]
+        tick["GET /api/cron/tick<br/>bearer auth + DB lock"]
+        engine["engine phases:<br/>1. reconcile pending orders<br/>2. adopt untracked positions<br/>3. hard / trailing stops<br/>4. signals on newly closed bars<br/>5. equity + daily P&L"]
+        dash["dashboard + JSON / CSV APIs<br/>(read-only)"]
+    end
+
+    alpaca[(Alpaca<br/>paper account)]
+    db[(Neon Postgres)]
+    gh[GitHub Issues<br/>label: bot-down]
+
+    cron --> tick --> engine
+    engine <--> alpaca
+    engine <--> db
+    dash --> db
+    health -- "GET /api/status" --> dash
+    health -- "open / close issue" --> gh
 ```
-cron-job.org ──every minute──▶ GET /api/cron/tick  (Authorization: Bearer CRON_SECRET)
-                                   │
-                                   ├─ read state from Neon Postgres
-                                   ├─ finish any order a previous tick submitted but didn't
-                                   │    see through to a filled/rejected outcome
-                                   ├─ adopt any Alpaca position the DB has no record of
-                                   ├─ check hard stops / trailing stops on open positions
-                                   ├─ for each instrument with a newly closed bar:
-                                   │    fetch candles from Alpaca → compute signal →
-                                   │    apply risk rules → submit market orders
-                                   └─ write positions, trades, equity, daily P&L back to Neon
 
-Dashboard (/)  ──reads──▶ Neon  (never sends orders)
-```
+Vercel functions are stateless, so there is no long-running loop. The whole
+bot cycle is one HTTP request: the Worker calls `/api/cron/tick`, the route
+takes a lock in Postgres, and the engine runs its phases against Alpaca and
+the database. Each instrument only acts when a new bar of its timeframe has
+closed, so ticks are idempotent per bar. The dashboard only reads the
+database and never sends orders.
 
-Each invocation is stateless and idempotent per bar: an instrument only acts
-when a *new* bar of its timeframe has completed, and a DB lock prevents
-overlapping ticks from double-ordering.
+## Design trade-offs
 
-## Instruments & strategies
+### 1. Free tiers only
+
+**Problem:** a trading bot needs a scheduler, compute, a database and
+monitoring, and this is a personal project that should cost nothing.
+**Choice:** Vercel Hobby for the app, Neon's free Postgres, a Cloudflare
+Worker for scheduling and GitHub Issues for alerts.
+**Gave up:** a long-running process (every tick re-reads state from the DB),
+Vercel's per-minute cron (Pro only), and headroom: Neon's compute budget
+shapes the tick schedule (see 4).
+
+### 2. A database lock instead of a queue
+
+**Problem:** two ticks can overlap (a slow tick plus a retry, or a duplicate
+cron fire) and place the same order twice.
+**Choice:** a single lock row with a 55-second expiry and an owner token,
+taken with one conditional `UPDATE`. Only the tick that holds the token can
+release it, so a late tick can't free a lock a newer tick now owns
+([#19](https://github.com/renhotsai/tradingbot/pull/19)).
+**Gave up:** queued work and retries. An overlapping tick is skipped, not
+deferred, which is fine because the next minute's tick does the same job.
+No extra infrastructure needed.
+
+### 3. A pending-order log for crash safety
+
+**Problem:** the database and the broker are two systems updated separately.
+A function can time out between "order submitted" and "position recorded",
+leaving a real position the bot doesn't know about.
+**Choice:** write a `pending_orders` row (with Alpaca's `client_order_id`)
+before submitting. Positions and trades are written only once the fill is
+confirmed, now or on a later tick. Every tick also adopts any Alpaca position
+the DB has no record of and puts it under the same stops
+([#6](https://github.com/renhotsai/tradingbot/pull/6)). A symbol with a
+pending order is blocked for the rest of the tick so it can't be closed twice
+([#18](https://github.com/renhotsai/tradingbot/pull/18)).
+**Gave up:** simplicity. The engine has to treat the broker as the source of
+truth and reconcile every tick, which is the most heavily tested part of the
+code.
+
+### 4. Split-frequency ticks to fit Neon's compute budget
+
+**Problem:** Neon's free plan suspends idle compute and bills the hours it is
+awake. A tick every minute, around the clock, would keep it awake 24/7.
+**Choice:** tick every minute during NYSE regular hours, every 15 minutes
+otherwise, and write equity snapshots at most every 15 minutes
+([#20](https://github.com/renhotsai/tradingbot/pull/20),
+[#21](https://github.com/renhotsai/tradingbot/pull/21)). Estimated use is
+about 88 compute-hours a month.
+**Gave up:** off-hours reaction time. BTC/USD trades 24/7, so outside market
+hours its stops can be checked up to 15 minutes late. Strategy signals are
+unaffected (they run on 1-hour and 4-hour bars).
+
+### 5. The system reports its own downtime
+
+**Problem:** the bot was first driven by an external cron service. On
+2026-08-19 it stopped calling the bot and nobody noticed for almost four
+months. The gap is visible in the equity curve.
+**Choice:** move scheduling into a Cloudflare Worker that also checks the
+bot's heartbeat every 15 minutes. If it is older than 20 minutes, the Worker
+opens a GitHub issue labelled `bot-down`, and closes it when the bot
+recovers ([#21](https://github.com/renhotsai/tradingbot/pull/21)).
+Incident history: [`bot-down` issues](https://github.com/renhotsai/tradingbot/issues?q=label%3Abot-down).
+**Gave up:** a real pager. Alerts arrive as GitHub notifications, and if
+Cloudflare itself stops firing there is no alert (the dashboard still shows
+the bot as offline).
+
+## Testing and CI
+
+80 Vitest tests cover strategy math, risk rules, the engine (with a fake
+broker and an in-memory store), the Postgres store (SQL run against
+[PGlite](https://pglite.dev) using the real migration files) and the
+scheduler's timing and alert logic. GitHub Actions runs typecheck, tests and
+a production build on every pull request; `main` requires it to pass. Merging
+changes under `scheduler/` deploys the Worker automatically.
+
+## Instruments and strategies
 
 | Instrument | Strategy | Timeframe | Rules |
 |---|---|---|---|
@@ -50,165 +139,29 @@ overlapping ticks from double-ordering.
 
 **Risk management (all strategies)**
 
-- **ATR-based sizing** — position size = (equity × 1%) / ATR(14), so a 1-ATR
-  adverse move costs exactly 1% of equity; quiet instruments get bigger
-  positions, volatile ones smaller.
-- **Hard stop** — every trade has a stop 1 ATR from entry (= 1% of equity).
-  Checked on every tick.
-- **Trailing stops** — 2×ATR for the BTC breakout, 3×ATR for trend following,
-  ratcheting from the best price seen (never widening).
-- **Correlation filter** — if SPY *and* QQQ are both long, new BTC/USD longs
-  are blocked (no doubling up on risk-on exposure).
-- **Market hours** — equities only trade while the market is open (Alpaca
-  clock); BTC/USD trades 24/7. Alpaca spot crypto cannot be shorted, so BTC
-  "short" signals flatten the long instead.
-- **Small-account guard** — equity instruments (SPY/QQQ/GLD/USO) only *open
-  new* positions when account equity is ≥ `RISK.equityTradingMinEquity`
-  (default **$25,000**, the US Pattern Day Trader threshold); below it the
-  bot trades crypto only. Sub-$25k margin accounts are capped at 3
-  day-trades per 5 days, which the mean-reversion churn would trip almost
-  immediately; crypto is exempt from PDT and its larger ATR keeps the
-  1%-risk sizing from over-leveraging. Existing equity positions are always
-  still stop-managed and closed regardless — the gate only blocks new
-  entries.
-- **Resilience** — Alpaca calls retry with exponential backoff (2s/4s/8s); a
-  failing instrument or a failed tick never crashes the endpoint — errors are
-  recorded and the next minute's tick retries.
-
-## Order execution & reconciliation
-
-The bot's database and Alpaca's account are two independently-updated
-systems, so the engine never just assumes they agree:
-
-- **Pending-order log** — before submitting any order, the engine writes a
-  `pending_orders` row with everything needed to finalize it (symbol, side,
-  qty, strategy, and Alpaca's `client_order_id`). The `positions` /
-  `trades` tables are only written once the fill is *confirmed* by the
-  broker — immediately if it fills within the short poll window,
-  otherwise on a later tick once reconciliation confirms it. This closes
-  the gap where a tick could die between "order submitted" and "position
-  recorded," which used to leave a real Alpaca position untracked or a DB
-  position Alpaca no longer had.
-- **Broker checks around every order** — before opening, the engine
-  confirms the symbol is actually flat at Alpaca; before closing, it closes
-  whatever Alpaca actually holds (not the DB's recorded quantity — crypto
-  fills can differ fractionally from the requested size); after a fill,
-  it re-reads the position back from Alpaca and flags a `RECONCILE
-  mismatch` if it doesn't match what was just written.
-- **Untracked-position sweep** — every tick, the engine lists everything
-  Alpaca actually holds and adopts anything the DB has no record of
-  (a manual trade, or a position predating this logic): it computes a real
-  ATR-based hard/trailing stop from fresh candles and the broker's own
-  average entry price, so it comes under the same protection as a
-  bot-opened position starting that same tick rather than sitting exposed
-  indefinitely. Logged as a `RECONCILE mismatch` either way, visible in
-  `lastError` / the dashboard.
-
-Symbol note: Alpaca's positions endpoints identify crypto without the
-slash (`BTCUSD`) while orders/bars use it (`BTC/USD`, matching
-`src/config.ts`) — the broker layer normalizes this internally so the rest
-of the engine only ever deals in the canonical (slash) form.
-
-## Setup
-
-### 1. Alpaca keys
-
-Create an account at [alpaca.markets](https://app.alpaca.markets), generate
-**paper trading** API keys.
-
-### 2. Database (Neon)
-
-Create a free Postgres at [neon.tech](https://neon.tech) (or Vercel →
-Storage → Neon) and copy the connection string. Then create the tables:
-
-```bash
-cp .env.example .env.local   # fill in your values
-npm install
-npm run db:push              # creates tables from src/db/schema.ts
-```
-
-### 3. Run locally
-
-```bash
-npm run dev                  # dashboard at http://localhost:3000
-# trigger one bot cycle manually:
-curl -H "Authorization: Bearer $CRON_SECRET" http://localhost:3000/api/cron/tick
-```
-
-Without a `DATABASE_URL` the dashboard shows built-in **sample data** so you
-can preview it before wiring anything up.
-
-### 4. Deploy to Vercel
-
-1. Push this repo to GitHub and import it in [vercel.com](https://vercel.com)
-   (framework auto-detected: Next.js).
-2. In the project's **Settings → Environment Variables**, add:
-   `APCA_API_KEY_ID`, `APCA_API_SECRET_KEY`, `APCA_API_BASE_URL`,
-   `DATABASE_URL`, `CRON_SECRET` (generate with `openssl rand -hex 32`).
-3. Deploy.
-
-### 5. Schedule the bot (free)
-
-Create a job at [cron-job.org](https://cron-job.org) (free, supports
-per-minute schedules):
-
-- **URL**: `https://<your-app>.vercel.app/api/cron/tick`
-- **Schedule**: every 1 minute
-- **Headers**: `Authorization: Bearer <your CRON_SECRET>`
-
-The bot only *acts* when a 15-minute / 1-hour / 4-hour bar closes; the
-per-minute cadence is for timely stop-loss checks. (Vercel's built-in Cron
-works too, but per-minute schedules require the Pro plan — the external
-scheduler keeps everything free.)
-
-## Dashboard
-
-Read-only monitor at `/`, refreshing every 15s: bot online/offline (heartbeat),
-account equity, equity curve, daily P&L, open positions with stops and
-unrealized P&L, trade history, and per-strategy stats.
-
-CSV exports (the classic `trades.csv` / `daily_pnl.csv` logs, generated from
-the database):
-
-- `/api/export/trades.csv` — timestamp, instrument, direction, entry/exit
-  price, P&L, position size, strategy, exit reason
-- `/api/export/daily_pnl.csv` — date, start/end equity, daily P&L
-
-## Development
-
-```bash
-npm run typecheck   # tsc --noEmit
-npm test            # vitest: strategy math, risk rules, engine behavior
-npm run build       # production build (what Vercel runs)
-```
-
-Project layout:
-
-```
-src/config.ts                 instruments, timeframes, strategy + risk parameters
-src/bot/strategies/           meanReversion.ts, momentumBreakout.ts, trendFollowing.ts
-src/bot/riskManager.ts        ATR, sizing, hard/trailing stops, correlation filter
-src/bot/broker.ts             Alpaca REST client (bars, orders, positions, account, clock) + retries
-src/bot/engine.ts             one full tick cycle: pending-order reconciliation, untracked-
-                               position adoption, stops, signals (pure orchestration, unit-tested)
-src/bot/store.ts              storage interface used by the engine
-src/db/                       Drizzle schema (positions, trades, pending_orders, …) + Neon store
-src/app/api/cron/tick/        the scheduled bot endpoint (auth + lock + engine)
-src/app/api/admin/migrate/    one-time/idempotent hosted schema setup (CREATE TABLE IF NOT EXISTS)
-src/app/api/…                 dashboard JSON endpoints + CSV exports
-src/components/               dashboard UI (Recharts)
-tests/                        vitest suites with synthetic candles + fake broker
-```
+- **ATR-based sizing:** position size = (equity × 1%) / ATR(14), so a 1-ATR
+  adverse move costs 1% of equity.
+- **Hard stop** 1 ATR from entry, checked every tick; **trailing stops**
+  (2×ATR breakout, 3×ATR trend) only ever tighten.
+- **Correlation filter:** no new BTC/USD longs while SPY and QQQ are both long.
+- **Market hours:** equities trade only while the market is open; BTC/USD
+  trades 24/7. Alpaca spot crypto can't be shorted, so BTC short signals only
+  flatten the long.
+- **Small-account guard:** below $25,000 equity (the US Pattern Day Trader
+  threshold) the bot opens new positions in crypto only. Existing positions
+  are always still managed.
+- **Resilience:** Alpaca calls retry with backoff (2s/4s/8s). A failing
+  instrument or tick is recorded and never crashes the endpoint.
 
 ## Known limitations
 
-- Free-tier market data (IEX feed) has slightly different volumes than the
-  consolidated tape; set `ALPACA_DATA_FEED=sip` if you have a data
-  subscription.
-- 4-hour "bars closed" checks run at most once a minute, so signals can lag a
-  bar close by up to a minute. Irrelevant at these timeframes.
-- A manually-placed trade (or one from outside the configured instrument
-  list) is adopted with a *synthetic* entry time (the tick it was first
-  noticed, not when it actually happened) — the price and stop are still
-  computed from Alpaca's real average entry price, just not the original
-  timestamp.
+- Free market data (IEX feed) has slightly different volumes than the
+  consolidated tape; set `ALPACA_DATA_FEED=sip` with a data subscription.
+- Signals can lag a bar close by up to one tick interval.
+- A manually placed trade is adopted with a synthetic entry time (when it was
+  first seen); price and stops use Alpaca's real average entry price.
+
+## Run it yourself
+
+Setup, deployment (Vercel, Neon, the Cloudflare Worker) and the project
+layout are in [docs/SETUP.md](docs/SETUP.md).
