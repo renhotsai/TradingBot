@@ -438,6 +438,8 @@ describe("TradingEngine.runTick", () => {
       broker.bars.set("BTC/USD", breakoutCandles(111, 2000));
       broker.prices.set("BTC/USD", 111);
       await store.requestReset(now);
+      // A snapshot one minute ago: the regular 15-minute rule would skip this tick.
+      await store.insertEquitySnapshot(new Date(now.getTime() - 60_000).toISOString(), 74_000);
       const pre = { equity: 74_000, buyingPower: 74_000 };
       const post = { equity: 75_000, buyingPower: 75_000 };
       let reads = 0;

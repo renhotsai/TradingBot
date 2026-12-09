@@ -94,11 +94,18 @@ export class DbStore implements Store {
       .where(and(eq(schema.botState.id, STATE_ID), isNull(schema.botState.resetRequestedAt)));
   }
 
-  async completeReset(time: string, equity: number): Promise<void> {
-    await this.db
+  async completeReset(requestedAt: string, time: string, equity: number): Promise<boolean> {
+    const rows = await this.db
       .update(schema.botState)
       .set({ resetRequestedAt: null, baselineTime: new Date(time), baselineEquity: equity })
-      .where(eq(schema.botState.id, STATE_ID));
+      .where(
+        and(
+          eq(schema.botState.id, STATE_ID),
+          eq(schema.botState.resetRequestedAt, new Date(requestedAt)),
+        ),
+      )
+      .returning({ id: schema.botState.id });
+    return rows.length > 0;
   }
 
   async cancelReset(): Promise<void> {

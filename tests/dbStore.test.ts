@@ -81,7 +81,9 @@ describe("DbStore restart reset (#31)", () => {
     await store.saveBotState({ lastBars: {}, lastHeartbeat: later(40).toISOString(), lastError: null, resetRequestedAt: null });
     expect((await store.getBotState()).resetRequestedAt).toBe(t0.toISOString());
 
-    await store.completeReset(later(60).toISOString(), 75_000);
+    // A tick holding a stale/cancelled request must not record a baseline.
+    expect(await store.completeReset(later(30).toISOString(), later(60).toISOString(), 1)).toBe(false);
+    expect(await store.completeReset(t0.toISOString(), later(60).toISOString(), 75_000)).toBe(true);
     expect((await store.getBotState()).resetRequestedAt).toBeNull();
     const { rows } = await client.query<{ baseline_time: Date; baseline_equity: number }>(
       `SELECT baseline_time, baseline_equity FROM bot_state WHERE id = 1`,

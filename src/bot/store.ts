@@ -93,8 +93,12 @@ export interface Store {
   releaseLock(owner: string): Promise<void>;
   /** Asks the next ticks to flatten everything. No-op if a reset is already pending. */
   requestReset(now: Date): Promise<void>;
-  /** Records the post-flatten baseline and clears the pending reset request. */
-  completeReset(time: string, equity: number): Promise<void>;
+  /**
+   * Records the post-flatten baseline and clears the reset request, but only
+   * if `requestedAt` is still the pending request (not cancelled/replaced
+   * mid-tick). Returns whether it was recorded.
+   */
+  completeReset(requestedAt: string, time: string, equity: number): Promise<boolean>;
   /** Drops a pending reset request without recording a baseline. */
   cancelReset(): Promise<void>;
   getPositions(): Promise<Position[]>;

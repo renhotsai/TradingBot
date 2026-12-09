@@ -170,9 +170,11 @@ export class MemoryStore implements Store {
     this.state.resetRequestedAt ??= now.toISOString();
   }
 
-  async completeReset(time: string, equity: number): Promise<void> {
+  async completeReset(requestedAt: string, time: string, equity: number): Promise<boolean> {
+    if (this.state.resetRequestedAt !== requestedAt) return false;
     this.state.resetRequestedAt = null;
     this.baseline = { time, equity };
+    return true;
   }
 
   async cancelReset(): Promise<void> {

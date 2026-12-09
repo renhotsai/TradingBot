@@ -168,9 +168,10 @@ export class TradingEngine {
     // normal close path, hold off new entries until the account is flat,
     // then record the baseline "Since restart" is measured from. ----
     const resetting = state.resetRequestedAt !== null;
+    let baselineEquity: number | null = null;
     if (resetting) {
       try {
-        const baselineEquity = await this.runReset(marketOpen, now, report, blockedSymbols);
+        baselineEquity = await this.runReset(state.resetRequestedAt!, marketOpen, now, report, blockedSymbols);
         // Phase 3 should snapshot the post-close equity the baseline was taken from.
         if (baselineEquity !== null) account = { ...account, equity: baselineEquity };
       } catch (e) {
@@ -224,7 +225,7 @@ export class TradingEngine {
     // ---- Phase 3: accounting + heartbeat ----
     try {
       const lastSnapshot = await this.store.getLatestEquitySnapshotTime();
-      if (shouldSnapshotEquity(lastSnapshot, now)) {
+      if (baselineEquity !== null || shouldSnapshotEquity(lastSnapshot, now)) {
         await this.store.insertEquitySnapshot(now.toISOString(), account.equity);
       }
       await this.store.upsertDailyPnl(tradingDate(now), account.equity);
@@ -576,6 +577,7 @@ export class TradingEngine {
   }
 
   private async runReset(
+    requestedAt: string,
     marketOpen: boolean,
     now: Date,
     report: TickReport,
@@ -622,7 +624,10 @@ export class TradingEngine {
     }
     // Re-read: closes filled this tick changed equity since the tick started.
     const { equity } = await this.broker.getAccount();
-    await this.store.completeReset(now.toISOString(), equity);
+    if (!(await this.store.completeReset(requestedAt, now.toISOString(), equity))) {
+      report.actions.push("reset: request was cancelled or replaced during this tick; no baseline recorded");
+      return null;
+    }
     report.actions.push(`reset: flat, baseline equity ${equity.toFixed(2)}`);
     return equity;
   }
