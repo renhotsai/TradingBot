@@ -1,4 +1,4 @@
-import { desc } from "drizzle-orm";
+import { desc, sql } from "drizzle-orm";
 import { getDb, hasDatabase, schema } from "@/db";
 import { buildSampleData } from "./sampleData";
 import type { DashboardData } from "./types";
@@ -9,6 +9,8 @@ import type { DashboardData } from "./types";
  * so allow one full interval plus slack before showing the bot as offline.
  */
 const OFFLINE_AFTER_MS = 20 * 60_000;
+
+const hourOf = sql`date_trunc('hour', ${schema.equitySnapshots.time})`;
 
 export async function getDashboardData(): Promise<DashboardData> {
   if (!hasDatabase()) return buildSampleData();
@@ -28,11 +30,16 @@ export async function getDashboardData(): Promise<DashboardData> {
         .from(schema.dailyPnl)
         .orderBy(desc(schema.dailyPnl.date))
         .limit(90),
+      // Latest snapshot per hour: early history was written every minute, so a
+      // plain row limit only reached back ~16 hours before the Aug 2026 outage.
       db
-        .select()
+        .selectDistinctOn([hourOf], {
+          time: schema.equitySnapshots.time,
+          equity: schema.equitySnapshots.equity,
+        })
         .from(schema.equitySnapshots)
-        .orderBy(desc(schema.equitySnapshots.time))
-        .limit(1000),
+        .orderBy(desc(hourOf), desc(schema.equitySnapshots.time))
+        .limit(2000),
     ]);
 
   const state = stateRows[0];
