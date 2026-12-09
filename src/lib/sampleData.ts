@@ -29,15 +29,17 @@ export function buildSampleData(): DashboardData {
     const dayStart = equity;
     const drift = (rand() - 0.45) * 900;
     const date = new Date(now.getTime() - d * 86_400_000);
-    const dow = date.getUTCDay();
-    if (dow === 0 || dow === 6) continue;
-    for (let h = 0; h < 7; h++) {
-      equity += drift / 7 + (rand() - 0.5) * 250;
+    // Hourly around the clock, like the real bot (BTC trades 24/7), so the
+    // chart shows no "Bot offline" gaps in sample mode.
+    for (let h = 0; h < 24; h++) {
+      equity += drift / 24 + (rand() - 0.5) * 120;
       equityHistory.push({
-        time: new Date(date.getTime() + (13 + h) * 3_600_000).toISOString(),
+        time: new Date(date.getTime() + h * 3_600_000).toISOString(),
         equity: Math.round(equity * 100) / 100,
       });
     }
+    const dow = date.getUTCDay();
+    if (dow === 0 || dow === 6) continue;
     dailyPnl.push({
       date: date.toISOString().slice(0, 10),
       startEquity: Math.round(dayStart * 100) / 100,

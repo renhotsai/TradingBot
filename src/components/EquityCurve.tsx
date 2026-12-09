@@ -4,22 +4,21 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
+  ReferenceArea,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
+import { buildEquityChart } from "@/lib/equityChart";
 import { fmtMoney } from "@/lib/format";
 import type { EquityPoint } from "@/lib/types";
 
+const fmtDay = (t: number) =>
+  new Date(t).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
 export default function EquityCurve({ points }: { points: EquityPoint[] }) {
-  const data = points.map((p) => ({
-    ...p,
-    label: new Date(p.time).toLocaleDateString("en-US", {
-      month: "short",
-      day: "numeric",
-    }),
-  }));
+  const { rows: data, gaps } = buildEquityChart(points);
 
   return (
     <section className="card p-4">
@@ -40,12 +39,31 @@ export default function EquityCurve({ points }: { points: EquityPoint[] }) {
               </defs>
               <CartesianGrid stroke="var(--gridline)" vertical={false} />
               <XAxis
-                dataKey="label"
+                dataKey="t"
+                type="number"
+                scale="time"
+                domain={["dataMin", "dataMax"]}
+                tickFormatter={fmtDay}
                 tick={{ fill: "var(--text-muted)", fontSize: 11 }}
                 tickLine={false}
                 axisLine={{ stroke: "var(--baseline)" }}
                 minTickGap={48}
               />
+              {gaps.map(([from, to]) => (
+                <ReferenceArea
+                  key={from}
+                  x1={from}
+                  x2={to}
+                  fill="var(--gridline)"
+                  fillOpacity={0.5}
+                  label={{
+                    value: "Bot offline",
+                    position: "insideTop",
+                    fill: "var(--text-muted)",
+                    fontSize: 11,
+                  }}
+                />
+              ))}
               <YAxis
                 tick={{ fill: "var(--text-muted)", fontSize: 11 }}
                 tickLine={false}
@@ -62,13 +80,7 @@ export default function EquityCurve({ points }: { points: EquityPoint[] }) {
                   color: "var(--text-primary)",
                   fontSize: 12,
                 }}
-                labelFormatter={(_, payload) =>
-                  payload?.[0]
-                    ? new Date(
-                        (payload[0].payload as EquityPoint).time,
-                      ).toLocaleString()
-                    : ""
-                }
+                labelFormatter={(t) => new Date(t as number).toLocaleString()}
                 formatter={(value) => [fmtMoney(value as number), "Equity"]}
               />
               <Area

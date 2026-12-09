@@ -108,7 +108,10 @@ unaffected (they run on 1-hour and 4-hour bars).
 
 **Problem:** the bot was first driven by an external cron service. On
 2026-08-19 it stopped calling the bot and nobody noticed for almost four
-months. The gap is visible in the equity curve.
+months. With no ticks, nothing managed the stops on open positions, and when
+the bot came back on 2026-12-09 account equity was about $77.6k, down from
+about $103k (≈ −25%). The history is kept as is: the equity curve shows the
+gap as "Bot offline" and the drop at its right edge.
 **Choice:** move scheduling into a Cloudflare Worker that also checks the
 bot's heartbeat every 15 minutes. If it is older than 20 minutes, the Worker
 opens a GitHub issue labelled `bot-down`, and closes it when the bot
