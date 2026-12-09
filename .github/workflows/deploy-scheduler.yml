@@ -1,0 +1,45 @@
+name: Deploy scheduler
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "scheduler/**"
+      - ".github/workflows/deploy-scheduler.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-scheduler
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy Cloudflare Worker
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: scheduler/package-lock.json
+
+      - name: Install dependencies
+        working-directory: scheduler
+        run: npm ci
+
+      - name: Deploy with Wrangler
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: scheduler
+          command: deploy
+          secrets: |
+            CRON_SECRET
+            ALERT_GITHUB_TOKEN
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          ALERT_GITHUB_TOKEN: ${{ secrets.ALERT_GITHUB_TOKEN }}
