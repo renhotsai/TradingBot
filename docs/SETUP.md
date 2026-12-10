@@ -110,3 +110,8 @@ src/components/               dashboard UI (Recharts)
 scheduler/                    Cloudflare Worker: cron, tick cadence, downtime alerts
 tests/                        vitest suites with synthetic candles, a fake broker and PGlite
 ```
+
+## Where to look when something is wrong
+
+- **App (Vercel runtime logs):** one JSON line per tick (`"event":"tick"`, outcome, duration, equity, action count, errors) and one `"event":"auth_rejected"` line (path only, never the secret) for each rejected call. Hobby keeps these for about an hour.
+- **Scheduler (Cloudflare Workers logs):** whether the cron fired and what the bot answered.

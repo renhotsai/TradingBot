@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb, hasDatabase, schema } from "@/db";
 import { DbStore } from "@/db/store";
 import { cronAuthorized } from "@/lib/auth";
+import { logUnauthorized } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 
@@ -23,6 +24,7 @@ export async function DELETE(req: NextRequest) {
 
 async function handle(req: NextRequest, action: (store: DbStore) => Promise<void>) {
   if (!cronAuthorized(req)) {
+    logUnauthorized("/api/admin/reset");
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   if (!hasDatabase()) {
