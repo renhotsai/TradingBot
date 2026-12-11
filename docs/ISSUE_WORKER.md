@@ -46,5 +46,22 @@
 
 ## 7. 本 repo 設定
 - 時段：多倫多 12:02 每天；每輪最多 2 個 issue。碰錢的 PR 一律等 Jeremy merge。
+- AI 辦公室員工代號：`trading-rd`（見第 8 節）
 
 設排程：在本 repo 的 Claude 專案建立「每次開新 session」的排程（環境 **coding**），cron 與每輪上限照上表本 repo 那一列；排程 prompt：「讀 `docs/ISSUE_WORKER.md` 並照它跑一輪 issue worker（本 repo，每輪上限見第 7 節）。」
+
+## 8. AI 辦公室打卡
+每輪在下面這些時間點各寫一筆打卡，讓 Jeremy 的「AI 辦公室」頁面知道誰在上班、做到哪一步。做法：用 ToolSearch 載入 `mcp__claude-artifacts__db_write`，對 slug `1e54cc46-be69-433b-a27c-fd26cca28e33` 寫一個 op `set`，path 為 `punches/{UTC 時間 YYYYMMDD-HHMMSS}-{staff}-{event}`，data 為：
+`{"staff":"<第 7 節的員工代號>","event":"<事件>","note":"<短說明>","pr":"<PR 網址，沒有就省略>","at":"<現在 ISO 8601 UTC>"}`
+
+| 時間點 | event | note |
+|---|---|---|
+| 本輪一開始 | `in` | 要做的 issue，例「#12 修正登入」；沒 issue 可做就寫原因 |
+| 開始 code review（pr-review-gate） | `review` | `#N` |
+| review 通過、自動 merge | `merged` | `#N 合併` |
+| 碰錢、停下來等 Jeremy merge | `sign` | `#N 等你 merge`，並帶 `pr` |
+| 本輪正常結束 | `out` | 例「處理 2 個 issue」 |
+| 撞到額度或出錯而中斷 | `fail` | 原因 |
+
+- note 只寫 issue 編號和短標題，不放密鑰、金額或個人資料。
+- 寫入失敗不重試，也不影響本輪工作；回報裡不用提打卡。
