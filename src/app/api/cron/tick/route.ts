@@ -3,6 +3,7 @@ import { AlpacaBroker } from "@/bot/broker";
 import { TradingEngine } from "@/bot/engine";
 import { hasDatabase } from "@/db";
 import { cronAuthorized } from "@/lib/auth";
+import { logEvent, logUnauthorized } from "@/lib/log";
 import { DbStore } from "@/db/store";
 
 export const dynamic = "force-dynamic";
@@ -14,6 +15,7 @@ const LOCK_TTL_SECONDS = 55;
 
 async function handle(req: NextRequest): Promise<NextResponse> {
   if (!cronAuthorized(req)) {
+    logUnauthorized("/api/cron/tick");
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   if (!hasDatabase()) {
@@ -28,6 +30,7 @@ async function handle(req: NextRequest): Promise<NextResponse> {
 
   const lockOwner = await store.acquireLock(now, LOCK_TTL_SECONDS);
   if (!lockOwner) {
+    logEvent("tick", { outcome: "skipped_locked" });
     return NextResponse.json(
       { skipped: true, reason: "previous tick still running" },
       { status: 200 },
@@ -37,11 +40,20 @@ async function handle(req: NextRequest): Promise<NextResponse> {
   try {
     const engine = new TradingEngine(new AlpacaBroker(), store);
     const report = await engine.runTick(now);
+    logEvent("tick", {
+      outcome: report.errors.length ? "ok_with_errors" : "ok",
+      ms: Date.now() - now.getTime(),
+      equity: report.equity,
+      marketOpen: report.marketOpen,
+      actions: report.actions.length,
+      errors: report.errors,
+    });
     return NextResponse.json(report);
   } catch (e) {
     // A failed tick must never take the endpoint down — report and let the
     // scheduler try again next minute.
     const msg = e instanceof Error ? e.message : String(e);
+    logEvent("tick", { outcome: "error", ms: Date.now() - now.getTime(), error: msg });
     try {
       const state = await store.getBotState();
       state.lastError = msg;

@@ -2,6 +2,7 @@ import { neon } from "@neondatabase/serverless";
 import { NextRequest, NextResponse } from "next/server";
 import { hasDatabase } from "@/db";
 import { cronAuthorized } from "@/lib/auth";
+import { logUnauthorized } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -89,6 +90,7 @@ const STATEMENTS = [
 
 export async function GET(req: NextRequest) {
   if (!cronAuthorized(req)) {
+    logUnauthorized("/api/admin/migrate");
     return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   }
   if (!hasDatabase()) {
