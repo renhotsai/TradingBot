@@ -19,7 +19,8 @@ export async function GET(req: Request) {
   let since: Date | null = null;
   if (!wantAll) {
     const [state] = await db.select().from(schema.botState).limit(1);
-    since = state?.baselineTime ?? null;
+    // Same condition as the dashboard's status.baseline, so the UI toggle matches.
+    since = state?.baselineTime && state.baselineEquity !== null ? state.baselineTime : null;
   }
   return NextResponse.json(await queryTradesPage(db, page, since));
 }

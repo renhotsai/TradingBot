@@ -29,6 +29,11 @@ export default function TradesPanel({
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = (await res.json()) as TradesPage;
         if (alive) {
+          // Data shrank under us (e.g. new baseline): jump to the last real page.
+          if (json.page > 1 && json.trades.length === 0) {
+            setPage(Math.max(1, Math.ceil(json.total / json.pageSize)));
+            return;
+          }
           setData(json);
           setError(null);
         }
