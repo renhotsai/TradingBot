@@ -13,18 +13,16 @@ const OFFLINE_AFTER_MS = 20 * 60_000;
 const hourOf = sql`date_trunc('hour', ${schema.equitySnapshots.time})`;
 
 export async function getDashboardData(): Promise<DashboardData> {
-  if (!hasDatabase()) return buildSampleData();
+  if (!hasDatabase()) {
+    const { trades: _trades, ...sample } = buildSampleData();
+    return sample;
+  }
 
   const db = getDb();
-  const [stateRows, positionRows, tradeRows, dailyRows, equityRows] =
+  const [stateRows, positionRows, dailyRows, equityRows] =
     await Promise.all([
       db.select().from(schema.botState).limit(1),
       db.select().from(schema.positions),
-      db
-        .select()
-        .from(schema.trades)
-        .orderBy(desc(schema.trades.closedAt))
-        .limit(200),
       db
         .select()
         .from(schema.dailyPnl)
@@ -77,18 +75,6 @@ export async function getDashboardData(): Promise<DashboardData> {
       trailStop: r.trailStop,
       trailAtrMult: r.trailAtrMult,
       lastPrice: r.lastPrice,
-    })),
-    trades: tradeRows.map((r) => ({
-      closedAt: r.closedAt.toISOString(),
-      entryTime: r.entryTime.toISOString(),
-      symbol: r.symbol,
-      strategy: r.strategy,
-      direction: r.direction as "long" | "short",
-      qty: r.qty,
-      entryPrice: r.entryPrice,
-      exitPrice: r.exitPrice,
-      pnl: r.pnl,
-      exitReason: r.exitReason,
     })),
     dailyPnl: dailyRows.map((r) => ({
       date: r.date,

@@ -1,28 +1,9 @@
 "use client";
 
 import { fmtSignedMoney, strategyLabel } from "@/lib/format";
-import type { TradeView } from "@/lib/types";
+import type { StrategyStat } from "@/lib/types";
 
-interface Stat {
-  strategy: string;
-  count: number;
-  wins: number;
-  pnl: number;
-}
-
-export default function StrategyStats({ trades }: { trades: TradeView[] }) {
-  const byStrategy = new Map<string, Stat>();
-  for (const t of trades) {
-    const s =
-      byStrategy.get(t.strategy) ??
-      ({ strategy: t.strategy, count: 0, wins: 0, pnl: 0 } as Stat);
-    s.count += 1;
-    if (t.pnl > 0) s.wins += 1;
-    s.pnl += t.pnl;
-    byStrategy.set(t.strategy, s);
-  }
-  const stats = [...byStrategy.values()].sort((a, b) => b.pnl - a.pnl);
-
+export default function StrategyStats({ stats }: { stats: StrategyStat[] }) {
   if (stats.length === 0) return null;
 
   return (
