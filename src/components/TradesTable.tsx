@@ -19,8 +19,11 @@ const REASON_LABEL: Record<string, string> = {
 export default function TradesTable({
   trades,
   baselineTime,
+  footer,
 }: {
   trades: TradeView[];
+  /** Pagination / scope controls shown under the table. */
+  footer?: React.ReactNode;
   /** Trades closed at or before this are from before the restart reset (#31). */
   baselineTime: string | null;
 }) {
@@ -92,6 +95,7 @@ export default function TradesTable({
           </table>
         </div>
       )}
+      {footer}
     </section>
   );
 }

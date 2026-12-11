@@ -1,4 +1,4 @@
-import type { DashboardData } from "./types";
+import type { DashboardData, TradeView } from "./types";
 
 /**
  * Deterministic sample dataset served when DATABASE_URL isn't configured, so
@@ -16,7 +16,7 @@ function mulberry32(seed: number) {
   };
 }
 
-export function buildSampleData(): DashboardData {
+export function buildSampleData(): DashboardData & { trades: TradeView[] } {
   const rand = mulberry32(42);
   const now = new Date("2026-07-21T15:30:00Z");
   const days = 30;
@@ -56,7 +56,7 @@ export function buildSampleData(): DashboardData {
     { symbol: "USO", strategy: "trend_following", price: 76 },
   ] as const;
 
-  const trades: DashboardData["trades"] = [];
+  const trades: TradeView[] = [];
   const reasons = ["signal", "signal", "signal", "trail_stop", "hard_stop"] as const;
   for (let i = 0; i < 26; i++) {
     const s = symbols[Math.floor(rand() * symbols.length)];

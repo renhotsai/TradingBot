@@ -52,7 +52,23 @@ export interface DashboardData {
   sample: boolean;
   status: StatusView;
   positions: PositionView[];
-  trades: TradeView[];
   dailyPnl: DailyPnlView[];
   equityHistory: EquityPoint[];
+}
+
+export interface StrategyStat {
+  strategy: string;
+  count: number;
+  wins: number;
+  pnl: number;
+}
+
+export interface TradesPage {
+  trades: TradeView[];
+  /** Trades matching the scope, across all pages. */
+  total: number;
+  page: number;
+  pageSize: number;
+  /** Per-strategy aggregates over every matching trade, not just this page. */
+  stats: StrategyStat[];
 }

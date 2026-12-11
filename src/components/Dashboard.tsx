@@ -6,8 +6,7 @@ import StatusBar from "./StatusBar";
 import EquityCurve from "./EquityCurve";
 import DailyPnlChart from "./DailyPnlChart";
 import PositionsTable from "./PositionsTable";
-import TradesTable from "./TradesTable";
-import StrategyStats from "./StrategyStats";
+import TradesPanel from "./TradesPanel";
 
 const REFRESH_MS = 15_000;
 
@@ -94,8 +93,7 @@ export default function Dashboard() {
       </div>
 
       <PositionsTable positions={data.positions} />
-      <StrategyStats trades={data.trades} />
-      <TradesTable trades={data.trades} baselineTime={data.status.baseline?.time ?? null} />
+      <TradesPanel hasBaseline={data.status.baseline !== null} baselineTime={data.status.baseline?.time ?? null} />
 
       <footer
         className="pb-4 text-xs"
