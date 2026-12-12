@@ -5,12 +5,26 @@ import { hasDatabase } from "@/db";
 import { cronAuthorized } from "@/lib/auth";
 import { logEvent, logUnauthorized } from "@/lib/log";
 import { DbStore } from "@/db/store";
+import { isMissingSchemaError, runMigrations } from "@/db/migrate";
 
 export const dynamic = "force-dynamic";
 // Vercel Hobby allows up to 60s — enough for a full tick including retries.
 export const maxDuration = 60;
 
 const LOCK_TTL_SECONDS = 55;
+
+/**
+ * A deploy can land before its migration was run by hand (#35). When a query
+ * hits a missing column/table, apply the idempotent migration so the next tick
+ * works (this tick still fails). Free when the schema is current.
+ */
+async function healSchema(e: unknown): Promise<void> {
+  if (!isMissingSchemaError(e)) return;
+  logEvent("tick", { outcome: "auto_migrate" });
+  await runMigrations().catch((m) =>
+    logEvent("tick", { outcome: "auto_migrate_failed", error: m instanceof Error ? m.message : String(m) }),
+  );
+}
 
 
 async function handle(req: NextRequest): Promise<NextResponse> {
@@ -28,7 +42,13 @@ async function handle(req: NextRequest): Promise<NextResponse> {
   const store = new DbStore();
   const now = new Date();
 
-  const lockOwner = await store.acquireLock(now, LOCK_TTL_SECONDS);
+  let lockOwner: string | null;
+  try {
+    lockOwner = await store.acquireLock(now, LOCK_TTL_SECONDS);
+  } catch (e) {
+    await healSchema(e);
+    throw e;
+  }
   if (!lockOwner) {
     logEvent("tick", { outcome: "skipped_locked" });
     return NextResponse.json(
@@ -52,6 +72,7 @@ async function handle(req: NextRequest): Promise<NextResponse> {
   } catch (e) {
     // A failed tick must never take the endpoint down — report and let the
     // scheduler try again next minute.
+    await healSchema(e);
     const msg = e instanceof Error ? e.message : String(e);
     logEvent("tick", { outcome: "error", ms: Date.now() - now.getTime(), error: msg });
     try {
