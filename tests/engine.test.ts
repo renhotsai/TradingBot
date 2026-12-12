@@ -227,7 +227,8 @@ describe("TradingEngine.runTick", () => {
 
     await broker.resolveOrder(pending.brokerOrderId!, 97.6, pending.qty);
     broker.prices.set("SPY", 97.6);
-    await engine.runTick(now);
+    const done = await engine.runTick(now);
+    expect(done.errors).toEqual([]);
     expect(store.pendingOrders.size).toBe(0);
     expect(store.positions.get("SPY")!.qty).toBe(pending.qty);
   });
@@ -277,6 +278,26 @@ describe("TradingEngine.runTick", () => {
     expect(store.pendingOrders.size).toBe(0);
     expect(store.trades).toHaveLength(1);
     expect(store.trades[0].exitReason).toBe("hard_stop");
+  });
+
+  it("keeps the position (reduced qty, same stop) when a close is cancelled after a partial fill (#32)", async () => {
+    await seed(store, broker, openPosition({ hardStop: 95.4, qty: 100 }));
+    broker.prices.set("SPY", 95.0);
+    broker.bars.set("SPY", []);
+    broker.noImmediateFill.add("SPY");
+    await engine.runTick(now);
+    const pending = [...store.pendingOrders.values()][0];
+
+    broker.partialFill(pending.brokerOrderId!, 95.0, 60);
+    broker.endOrder(pending.brokerOrderId!, "canceled", 95.0, 60);
+    await engine.runTick(now);
+    expect(store.trades).toHaveLength(1);
+    expect(store.trades[0].qty).toBe(60);
+    // Stop still breached, so the next close for the remaining 40 goes out.
+    expect([...store.pendingOrders.values()].map((o) => o.qty)).toEqual([40]);
+    const left = store.positions.get("SPY");
+    expect(left?.qty).toBe(40);
+    expect(left?.hardStop).toBe(95.4);
   });
 
   it("does not submit a second close in the same tick when a stop close is still pending (#12)", async () => {

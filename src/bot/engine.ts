@@ -272,8 +272,8 @@ export class TradingEngine {
           continue;
         }
         if (["canceled", "expired", "rejected"].includes(status.status)) {
-          // Ended after a partial fill: record what filled; a leftover broker
-          // position is re-adopted (open) or flagged (close) by the sweeps.
+          // Ended after a partial fill: record what filled. A leftover open
+          // is adopted by the sweep; a leftover close keeps its position row.
           if (status.filledAvgPrice !== null && (status.filledQty ?? 0) > 0) {
             report.errors.push(`${po.symbol}: pending ${po.purpose} order ${status.status} after partial fill of ${status.filledQty}/${po.qty}`);
             await this.finalizePendingOrder(po, status.filledAvgPrice, status.filledQty!, now, report);
@@ -425,7 +425,14 @@ export class TradingEngine {
         exitReason: po.exitReason!,
         entryTime: po.entryTime!,
       });
-      await this.store.deletePosition(po.symbol);
+      // A close that ended after a partial fill leaves shares open: keep the
+      // position (original stops and entry time) with the reduced qty.
+      const held = (await this.store.getPositions()).find((p) => p.symbol === po.symbol);
+      if (held && held.qty > filledQty && qtyMismatch(held.qty, filledQty)) {
+        await this.store.upsertPosition({ ...held, qty: held.qty - filledQty });
+      } else {
+        await this.store.deletePosition(po.symbol);
+      }
       report.actions.push(
         `${po.symbol}: closed ${po.direction} ${filledQty} @ ${fillPrice.toFixed(2)} (${po.exitReason}, pnl ${pnl.toFixed(2)})`,
       );
