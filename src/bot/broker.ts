@@ -223,6 +223,10 @@ export class AlpacaBroker implements Broker {
         return { orderId: order.id, filledAvgPrice: status.filledAvgPrice, filledQty: status.filledQty };
       }
       if (["canceled", "expired", "rejected"].includes(status.status)) {
+        // Cancelled after a partial fill: what did fill is real and final.
+        if (status.filledAvgPrice !== null && (status.filledQty ?? 0) > 0) {
+          return { orderId: order.id, filledAvgPrice: status.filledAvgPrice, filledQty: status.filledQty };
+        }
         throw new Error(`Order ${order.id} for ${instrument.symbol} ${status.status}`);
       }
     }

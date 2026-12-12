@@ -29,7 +29,10 @@ describe("normalizeAlpacaBaseUrl", () => {
 });
 
 describe("submitMarketOrder (#32)", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
 
   it("does not report a partial fill as final", async () => {
     vi.useFakeTimers();

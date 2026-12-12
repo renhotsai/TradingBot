@@ -232,6 +232,25 @@ describe("TradingEngine.runTick", () => {
     expect(store.positions.get("SPY")!.qty).toBe(pending.qty);
   });
 
+  it("records a cancelled-after-partial-fill open at the filled qty, and does not adopt mid-fill (#32)", async () => {
+    const candles = makeCandles({ closes: meanRevCloses(97.5), timeframeMinutes: 15, now });
+    broker.bars.set("SPY", candles);
+    broker.noImmediateFill.add("SPY");
+    await engine.runTick(now);
+    const pending = [...store.pendingOrders.values()][0];
+
+    broker.partialFill(pending.brokerOrderId!, 97.5, 10); // broker now holds 10 SPY
+    broker.prices.set("SPY", 97.5);
+    const mid = await engine.runTick(now);
+    expect(store.positions.has("SPY")).toBe(false); // not adopted while the order is live
+    expect(mid.errors.join()).not.toContain("RECONCILE");
+
+    broker.endOrder(pending.brokerOrderId!, "canceled", 97.5, 10);
+    await engine.runTick(now);
+    expect(store.pendingOrders.size).toBe(0);
+    expect(store.positions.get("SPY")!.qty).toBe(10);
+  });
+
   it("does not resubmit a close order while one is pending, and finalizes the trade once confirmed", async () => {
     await seed(store, broker, openPosition({ hardStop: 95.4, qty: 100 }));
     broker.prices.set("SPY", 95.0); // below the hard stop

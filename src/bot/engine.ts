@@ -142,7 +142,7 @@ export class TradingEngine {
     // position list, so an untracked position would otherwise sit with no
     // stop-loss protection indefinitely instead of just until the next
     // trade on that symbol. ----
-    await this.adoptUntrackedPositions(now, report);
+    await this.adoptUntrackedPositions(now, report, blockedSymbols);
 
     // ---- Phase 1: manage stops on open positions (every tick) ----
     for (const position of await this.store.getPositions()) {
@@ -272,6 +272,13 @@ export class TradingEngine {
           continue;
         }
         if (["canceled", "expired", "rejected"].includes(status.status)) {
+          // Ended after a partial fill: record what filled; a leftover broker
+          // position is re-adopted (open) or flagged (close) by the sweeps.
+          if (status.filledAvgPrice !== null && (status.filledQty ?? 0) > 0) {
+            report.errors.push(`${po.symbol}: pending ${po.purpose} order ${status.status} after partial fill of ${status.filledQty}/${po.qty}`);
+            await this.finalizePendingOrder(po, status.filledAvgPrice, status.filledQty!, now, report);
+            continue;
+          }
           report.errors.push(`${po.symbol}: pending ${po.purpose} order ${status.status}, dropped`);
           await this.store.deletePendingOrder(po.id);
           continue;
@@ -292,7 +299,11 @@ export class TradingEngine {
    * stop-loss/trailing-stop management as any position the bot opened
    * itself, starting this tick rather than never.
    */
-  private async adoptUntrackedPositions(now: Date, report: TickReport): Promise<void> {
+  private async adoptUntrackedPositions(
+    now: Date,
+    report: TickReport,
+    blockedSymbols: Set<string>,
+  ): Promise<void> {
     let brokerPositions: BrokerPosition[];
     try {
       brokerPositions = await this.broker.getOpenPositions();
@@ -309,6 +320,8 @@ export class TradingEngine {
 
     for (const bp of brokerPositions) {
       if (dbSymbols.has(normalizeSymbol(bp.symbol))) continue;
+      // An order still in flight (e.g. partially filled) explains this position.
+      if ([...blockedSymbols].some((s) => normalizeSymbol(s) === normalizeSymbol(bp.symbol))) continue;
 
       const instrument = INSTRUMENTS.find((i) => normalizeSymbol(i.symbol) === normalizeSymbol(bp.symbol));
       if (!instrument) {
