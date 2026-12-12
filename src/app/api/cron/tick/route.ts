@@ -5,7 +5,7 @@ import { hasDatabase } from "@/db";
 import { cronAuthorized } from "@/lib/auth";
 import { logEvent, logUnauthorized } from "@/lib/log";
 import { DbStore } from "@/db/store";
-import { isMissingSchemaError, runMigrations } from "@/db/migrate";
+import { isMissingSchemaError, mentionsMissingSchema, runMigrations } from "@/db/migrate";
 
 export const dynamic = "force-dynamic";
 // Vercel Hobby allows up to 60s — enough for a full tick including retries.
@@ -18,8 +18,12 @@ const LOCK_TTL_SECONDS = 55;
  * hits a missing column/table, apply the idempotent migration so the next tick
  * works (this tick still fails). Free when the schema is current.
  */
-async function healSchema(e: unknown): Promise<void> {
-  if (!isMissingSchemaError(e)) return;
+let lastHealAt = 0;
+const HEAL_COOLDOWN_MS = 10 * 60_000; // a migration that can't fix it must not rerun DDL every minute
+
+async function healSchema(missing: boolean): Promise<void> {
+  if (!missing || Date.now() - lastHealAt < HEAL_COOLDOWN_MS) return;
+  lastHealAt = Date.now();
   logEvent("tick", { outcome: "auto_migrate" });
   await runMigrations().catch((m) =>
     logEvent("tick", { outcome: "auto_migrate_failed", error: m instanceof Error ? m.message : String(m) }),
@@ -46,7 +50,7 @@ async function handle(req: NextRequest): Promise<NextResponse> {
   try {
     lockOwner = await store.acquireLock(now, LOCK_TTL_SECONDS);
   } catch (e) {
-    await healSchema(e);
+    await healSchema(isMissingSchemaError(e));
     throw e;
   }
   if (!lockOwner) {
@@ -68,11 +72,12 @@ async function handle(req: NextRequest): Promise<NextResponse> {
       actions: report.actions.length,
       errors: report.errors,
     });
+    // Phases that catch their own errors report them as text; heal from those too.
+    await healSchema(mentionsMissingSchema(report.errors));
     return NextResponse.json(report);
   } catch (e) {
     // A failed tick must never take the endpoint down — report and let the
     // scheduler try again next minute.
-    await healSchema(e);
     const msg = e instanceof Error ? e.message : String(e);
     logEvent("tick", { outcome: "error", ms: Date.now() - now.getTime(), error: msg });
     try {
@@ -83,6 +88,7 @@ async function handle(req: NextRequest): Promise<NextResponse> {
     } catch {
       // state save is best-effort here
     }
+    await healSchema(isMissingSchemaError(e));
     return NextResponse.json({ error: msg }, { status: 500 });
   } finally {
     await store.releaseLock(lockOwner).catch(() => {});

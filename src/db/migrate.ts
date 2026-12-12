@@ -80,15 +80,20 @@ export const STATEMENTS = [
   `ALTER TABLE "bot_state" ADD COLUMN IF NOT EXISTS "baseline_equity" double precision`,
 ];
 
-/** Postgres "undefined column / undefined table": the deploy is ahead of the schema. */
+const MISSING_RE = /(column|relation) .* does not exist/;
+
+/** Postgres "undefined column / undefined table" (by code; message text only as a fallback). */
 export function isMissingSchemaError(e: unknown): boolean {
   for (let err = e as { code?: string; message?: string; cause?: unknown } | undefined, d = 0; err && d < 4; d++) {
-    if (err.code === "42703" || err.code === "42P01") return true;
-    if (/column .* does not exist|relation .* does not exist/.test(err.message ?? "")) return true;
+    if (err.code) return err.code === "42703" || err.code === "42P01";
+    if (MISSING_RE.test(err.message ?? "")) return true;
     err = err.cause as typeof err;
   }
   return false;
 }
+
+/** Same check for error strings the engine collects into report.errors. */
+export const mentionsMissingSchema = (messages: string[]): boolean => messages.some((m) => MISSING_RE.test(m));
 
 /** Runs every statement; returns the tables ensured and all tables now in the DB. */
 export async function runMigrations(): Promise<{ ensured: string[]; tablesInDatabase: string[] }> {

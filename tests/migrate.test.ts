@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isMissingSchemaError } from "@/db/migrate";
+import { isMissingSchemaError, mentionsMissingSchema } from "@/db/migrate";
 
 describe("isMissingSchemaError", () => {
   it("matches Postgres undefined column/table by code, message or cause", () => {
@@ -7,6 +7,15 @@ describe("isMissingSchemaError", () => {
     expect(isMissingSchemaError({ code: "42P01" })).toBe(true);
     expect(isMissingSchemaError(new Error('column "lock_owner" does not exist'))).toBe(true);
     expect(isMissingSchemaError(new Error("Failed query", { cause: { code: "42703" } }))).toBe(true);
+  });
+
+  it("spots missing-schema text in collected error strings", () => {
+    expect(mentionsMissingSchema(['reset: column "baseline_time" does not exist'])).toBe(true);
+    expect(mentionsMissingSchema(["SPY: order rejected"])).toBe(false);
+  });
+
+  it("trusts the error code over message text", () => {
+    expect(isMissingSchemaError({ code: "23505", message: 'relation "x" does not exist' })).toBe(false);
   });
 
   it("ignores other errors", () => {
