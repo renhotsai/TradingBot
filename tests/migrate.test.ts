@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { errorText } from "@/lib/log";
 import { isMissingSchemaError, mentionsMissingSchema } from "@/db/migrate";
 
 describe("isMissingSchemaError", () => {
@@ -12,6 +13,11 @@ describe("isMissingSchemaError", () => {
   it("spots missing-schema text in collected error strings", () => {
     expect(mentionsMissingSchema(['reset: column "baseline_time" does not exist'])).toBe(true);
     expect(mentionsMissingSchema(["SPY: order rejected"])).toBe(false);
+  });
+
+  it("sees the real reason behind a drizzle-style wrapped error", () => {
+    const wrapped = new Error("Failed query: select ...", { cause: new Error('column "baseline_time" does not exist') });
+    expect(mentionsMissingSchema([errorText(wrapped)])).toBe(true);
   });
 
   it("trusts the error code over message text", () => {

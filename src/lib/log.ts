@@ -6,3 +6,13 @@ export function logEvent(event: string, fields: Record<string, unknown> = {}): v
 export function logUnauthorized(path: string): void {
   logEvent("auth_rejected", { path });
 }
+
+/** Message plus the cause chain: drizzle wraps DB errors as "Failed query: ..." and keeps the real reason in `cause`. */
+export function errorText(e: unknown): string {
+  const parts: string[] = [];
+  for (let err: unknown = e, d = 0; err && d < 4; d++) {
+    parts.push(err instanceof Error ? err.message : String(err));
+    err = (err as { cause?: unknown }).cause;
+  }
+  return parts.join(" | ");
+}

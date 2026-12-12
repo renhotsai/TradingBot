@@ -3,7 +3,7 @@ import { AlpacaBroker } from "@/bot/broker";
 import { TradingEngine } from "@/bot/engine";
 import { hasDatabase } from "@/db";
 import { cronAuthorized } from "@/lib/auth";
-import { logEvent, logUnauthorized } from "@/lib/log";
+import { errorText, logEvent, logUnauthorized } from "@/lib/log";
 import { DbStore } from "@/db/store";
 import { isMissingSchemaError, mentionsMissingSchema, runMigrations } from "@/db/migrate";
 
@@ -19,15 +19,18 @@ const LOCK_TTL_SECONDS = 55;
  * works (this tick still fails). Free when the schema is current.
  */
 let lastHealAt = 0;
+// shortcut: cooldown is per server instance, so a cold start can retry sooner; fine for a small bot.
 const HEAL_COOLDOWN_MS = 10 * 60_000; // a migration that can't fix it must not rerun DDL every minute
 
 async function healSchema(missing: boolean): Promise<void> {
   if (!missing || Date.now() - lastHealAt < HEAL_COOLDOWN_MS) return;
-  lastHealAt = Date.now();
   logEvent("tick", { outcome: "auto_migrate" });
-  await runMigrations().catch((m) =>
-    logEvent("tick", { outcome: "auto_migrate_failed", error: m instanceof Error ? m.message : String(m) }),
-  );
+  try {
+    await runMigrations();
+    lastHealAt = Date.now();
+  } catch (m) {
+    logEvent("tick", { outcome: "auto_migrate_failed", error: errorText(m) });
+  }
 }
 
 
