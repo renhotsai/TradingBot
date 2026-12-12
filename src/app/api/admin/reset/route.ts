@@ -36,7 +36,6 @@ async function handle(req: NextRequest, action: (store: DbStore) => Promise<void
     logError("reset_failed", e, { method: req.method });
     return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
   }
-  logEvent("reset", { method: req.method });
   const [row] = await getDb()
     .select({
       resetRequestedAt: schema.botState.resetRequestedAt,
@@ -44,5 +43,6 @@ async function handle(req: NextRequest, action: (store: DbStore) => Promise<void
       baselineEquity: schema.botState.baselineEquity,
     })
     .from(schema.botState);
+  logEvent("reset", { method: req.method });
   return NextResponse.json({ ok: true, ...row });
 }

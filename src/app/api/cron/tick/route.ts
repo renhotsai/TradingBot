@@ -54,7 +54,7 @@ async function handle(req: NextRequest): Promise<NextResponse> {
     // A failed tick must never take the endpoint down — report and let the
     // scheduler try again next minute.
     const msg = e instanceof Error ? e.message : String(e);
-    logError("tick_failed", e, { ms: Date.now() - now.getTime() });
+    logError("tick", e, { outcome: "error", ms: Date.now() - now.getTime() });
     try {
       const state = await store.getBotState();
       state.lastError = msg;

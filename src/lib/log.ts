@@ -10,5 +10,5 @@ export function logUnauthorized(path: string): void {
 /** Error event with the stack, so Vercel runtime logs show where it broke. */
 export function logError(event: string, err: unknown, fields: Record<string, unknown> = {}): void {
   const e = err instanceof Error ? err : new Error(String(err));
-  console.error(JSON.stringify({ level: "error", event, ...fields, error: e.message, stack: e.stack }));
+  console.error(JSON.stringify({ ...fields, level: "error", event, error: e.message, stack: e.stack }));
 }
