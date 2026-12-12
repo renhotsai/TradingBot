@@ -212,6 +212,26 @@ describe("TradingEngine.runTick", () => {
     expect(pos!.qty).toBe(pending.qty);
   });
 
+  it("keeps a partially filled order pending and records the final filled qty (#32)", async () => {
+    const candles = makeCandles({ closes: meanRevCloses(97.5), timeframeMinutes: 15, now });
+    broker.bars.set("SPY", candles);
+    broker.noImmediateFill.add("SPY");
+    await engine.runTick(now);
+    const pending = [...store.pendingOrders.values()][0];
+
+    broker.partialFill(pending.brokerOrderId!, 97.5, 10);
+    broker.prices.set("SPY", 97.5);
+    await engine.runTick(now);
+    expect(store.positions.has("SPY")).toBe(false);
+    expect(store.pendingOrders.size).toBe(1);
+
+    await broker.resolveOrder(pending.brokerOrderId!, 97.6, pending.qty);
+    broker.prices.set("SPY", 97.6);
+    await engine.runTick(now);
+    expect(store.pendingOrders.size).toBe(0);
+    expect(store.positions.get("SPY")!.qty).toBe(pending.qty);
+  });
+
   it("does not resubmit a close order while one is pending, and finalizes the trade once confirmed", async () => {
     await seed(store, broker, openPosition({ hardStop: 95.4, qty: 100 }));
     broker.prices.set("SPY", 95.0); // below the hard stop

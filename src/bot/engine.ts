@@ -266,7 +266,8 @@ export class TradingEngine {
           await this.store.attachBrokerOrderId(po.id, status.orderId);
         }
 
-        if (status.filledAvgPrice !== null) {
+        // Partial fills also carry a price; wait for the final filled_qty (#32).
+        if (status.status === "filled" && status.filledAvgPrice !== null) {
           await this.finalizePendingOrder(po, status.filledAvgPrice, status.filledQty ?? po.qty, now, report);
           continue;
         }

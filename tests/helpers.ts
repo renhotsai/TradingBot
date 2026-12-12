@@ -118,6 +118,11 @@ export class FakeBroker implements Broker {
     if (meta) this.applyFill(meta.symbol, meta.side, filledQty, filledAvgPrice);
   }
 
+  /** Test helper: Alpaca-style partial fill (price is already set, order not done). */
+  partialFill(orderId: string, filledAvgPrice: number, filledQty: number): void {
+    this.orderRecords.set(orderId, { orderId, status: "partially_filled", filledAvgPrice, filledQty });
+  }
+
   private applyFill(symbol: string, side: "buy" | "sell", qty: number, price: number): void {
     const existing = this.brokerPositions.get(symbol);
     if (!existing) {
