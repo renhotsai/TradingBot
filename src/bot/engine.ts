@@ -1,3 +1,4 @@
+import { errorText } from "@/lib/log";
 import { randomUUID } from "crypto";
 import {
   INSTRUMENTS,
@@ -726,7 +727,7 @@ export class TradingEngine {
 }
 
 function message(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  return errorText(e);
 }
 
 /** True when two quantities differ by more than a small rounding tolerance. */
