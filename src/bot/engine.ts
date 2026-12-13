@@ -288,7 +288,7 @@ export class TradingEngine {
           await this.store.attachBrokerOrderId(po.id, status.orderId);
         }
 
-        if (stale && !FINAL_STATUSES.includes(status.status)) {
+        if (stale && !FINAL_STATUSES.includes(status.status) && status.status !== "pending_cancel") {
           report.errors.push(`${po.symbol}: pending ${po.purpose} order still ${status.status} after ${PENDING_ORDER_MAX_AGE_MS / 60_000} min (filled ${status.filledQty ?? 0}/${po.qty}), cancelling the rest`);
           await this.broker.cancelOrder(status.orderId);
           status = await this.broker.getOrderStatus(status.orderId);
@@ -316,6 +316,7 @@ export class TradingEngine {
       } catch (e) {
         report.errors.push(`reconcile ${po.symbol}: ${message(e)}`);
         blocked.add(po.symbol);
+        if (po.brokerOrderId) live.add(po.symbol); // order exists at the broker, just unreadable now
       }
     }
     return { blocked, live };

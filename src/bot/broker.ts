@@ -111,7 +111,7 @@ export class AlpacaBroker implements Broker {
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
       try {
         const res = await fetch(url, { ...init, headers: this.headers });
-        if (res.ok) return (await res.json()) as T;
+        if (res.ok) return (res.status === 204 ? undefined : await res.json()) as T;
         const body = await res.text();
         const err = new Error(`Alpaca ${res.status} ${url}: ${body.slice(0, 300)}`);
         if (res.status === 429 || res.status >= 500) throw err;
@@ -252,9 +252,12 @@ export class AlpacaBroker implements Broker {
   }
 
   async cancelOrder(orderId: string): Promise<void> {
-    const res = await fetch(`${this.baseUrl}/v2/orders/${orderId}`, { method: "DELETE", headers: this.headers });
-    // 204 = cancel requested; 422 = already filled/canceled — caller re-reads status either way.
-    if (!res.ok && res.status !== 422) throw new Error(`Alpaca ${res.status} cancel ${orderId}: ${(await res.text()).slice(0, 300)}`);
+    try {
+      await this.request<void>(`${this.baseUrl}/v2/orders/${orderId}`, { method: "DELETE" });
+    } catch (e) {
+      // 422 = already filled/canceled; the caller re-reads the status anyway.
+      if (!String(e).includes("Alpaca 422")) throw e;
+    }
   }
 
   async getOrderByClientOrderId(clientOrderId: string): Promise<OrderStatus | null> {
@@ -271,8 +274,10 @@ export class AlpacaBroker implements Broker {
         filledAvgPrice: raw.filled_avg_price ? parseFloat(raw.filled_avg_price) : null,
         filledQty: raw.filled_qty ? parseFloat(raw.filled_qty) : null,
       };
-    } catch {
-      return null;
+    } catch (e) {
+      // Only a confirmed 404 means "no such order"; auth/429/5xx must not look like it (#46).
+      if (String(e).includes("Alpaca 404")) return null;
+      throw e;
     }
   }
 
