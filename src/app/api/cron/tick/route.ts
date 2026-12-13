@@ -3,7 +3,7 @@ import { AlpacaBroker } from "@/bot/broker";
 import { TradingEngine } from "@/bot/engine";
 import { hasDatabase } from "@/db";
 import { cronAuthorized } from "@/lib/auth";
-import { errorText, logEvent, logUnauthorized } from "@/lib/log";
+import { errorText, logError, logEvent, logUnauthorized } from "@/lib/log";
 import { DbStore } from "@/db/store";
 import { isMissingSchemaError, mentionsMissingSchema, runMigrations } from "@/db/migrate";
 
@@ -73,6 +73,7 @@ async function handle(req: NextRequest): Promise<NextResponse> {
       equity: report.equity,
       marketOpen: report.marketOpen,
       actions: report.actions.length,
+      actionList: report.actions,
       errors: report.errors,
     });
     // Phases that catch their own errors report them as text; heal from those too.
@@ -82,7 +83,7 @@ async function handle(req: NextRequest): Promise<NextResponse> {
     // A failed tick must never take the endpoint down — report and let the
     // scheduler try again next minute.
     const msg = e instanceof Error ? e.message : String(e);
-    logEvent("tick", { outcome: "error", ms: Date.now() - now.getTime(), error: msg });
+    logError("tick", e, { outcome: "error", ms: Date.now() - now.getTime() });
     try {
       const state = await store.getBotState();
       state.lastError = msg;

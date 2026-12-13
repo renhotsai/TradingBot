@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getDb, hasDatabase, schema } from "@/db";
 import { DbStore } from "@/db/store";
 import { cronAuthorized } from "@/lib/auth";
-import { logUnauthorized } from "@/lib/log";
+import { logError, logEvent, logUnauthorized } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +30,12 @@ async function handle(req: NextRequest, action: (store: DbStore) => Promise<void
   if (!hasDatabase()) {
     return NextResponse.json({ error: "DATABASE_URL is not configured" }, { status: 503 });
   }
-  await action(new DbStore());
+  try {
+    await action(new DbStore());
+  } catch (e) {
+    logError("reset_failed", e, { method: req.method });
+    return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 });
+  }
   const [row] = await getDb()
     .select({
       resetRequestedAt: schema.botState.resetRequestedAt,
@@ -38,5 +43,6 @@ async function handle(req: NextRequest, action: (store: DbStore) => Promise<void
       baselineEquity: schema.botState.baselineEquity,
     })
     .from(schema.botState);
+  logEvent("reset", { method: req.method });
   return NextResponse.json({ ok: true, ...row });
 }

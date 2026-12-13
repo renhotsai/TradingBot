@@ -113,9 +113,22 @@ export class FakeBroker implements Broker {
 
   /** Test helper: simulate the broker confirming a fill on a later poll/tick. */
   async resolveOrder(orderId: string, filledAvgPrice: number, filledQty: number): Promise<void> {
+    const already = this.orderRecords.get(orderId)?.filledQty ?? 0;
     this.orderRecords.set(orderId, { orderId, status: "filled", filledAvgPrice, filledQty });
     const meta = this.orderMeta.get(orderId);
+    if (meta && filledQty > already) this.applyFill(meta.symbol, meta.side, filledQty - already, filledAvgPrice);
+  }
+
+  /** Test helper: Alpaca-style partial fill (price is already set, order not done). */
+  partialFill(orderId: string, filledAvgPrice: number, filledQty: number): void {
+    this.orderRecords.set(orderId, { orderId, status: "partially_filled", filledAvgPrice, filledQty });
+    const meta = this.orderMeta.get(orderId);
     if (meta) this.applyFill(meta.symbol, meta.side, filledQty, filledAvgPrice);
+  }
+
+  /** Test helper: the order ended (canceled/expired) with what had filled so far. */
+  endOrder(orderId: string, status: "canceled" | "expired", filledAvgPrice: number | null, filledQty: number | null): void {
+    this.orderRecords.set(orderId, { orderId, status, filledAvgPrice, filledQty });
   }
 
   private applyFill(symbol: string, side: "buy" | "sell", qty: number, price: number): void {
