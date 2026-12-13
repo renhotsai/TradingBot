@@ -42,6 +42,9 @@ export interface Broker {
     clientOrderId: string,
   ): Promise<OrderResult>;
   getOrderStatus(orderId: string): Promise<OrderStatus>;
+  /** Asks the broker to cancel what's left of an order. Best effort: an order
+   * that already finished is not an error. Re-read the status afterwards. */
+  cancelOrder(orderId: string): Promise<void>;
   /** Looks an order up by the client_order_id it was submitted with — the
    * only way to find it again if the response to the initial submit was
    * lost before a broker order id could be captured. Null if unknown. */
@@ -246,6 +249,12 @@ export class AlpacaBroker implements Broker {
       filledAvgPrice: raw.filled_avg_price ? parseFloat(raw.filled_avg_price) : null,
       filledQty: raw.filled_qty ? parseFloat(raw.filled_qty) : null,
     };
+  }
+
+  async cancelOrder(orderId: string): Promise<void> {
+    const res = await fetch(`${this.baseUrl}/v2/orders/${orderId}`, { method: "DELETE", headers: this.headers });
+    // 204 = cancel requested; 422 = already filled/canceled — caller re-reads status either way.
+    if (!res.ok && res.status !== 422) throw new Error(`Alpaca ${res.status} cancel ${orderId}: ${(await res.text()).slice(0, 300)}`);
   }
 
   async getOrderByClientOrderId(clientOrderId: string): Promise<OrderStatus | null> {
