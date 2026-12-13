@@ -2,7 +2,7 @@ import { neon } from "@neondatabase/serverless";
 import { NextRequest, NextResponse } from "next/server";
 import { hasDatabase } from "@/db";
 import { cronAuthorized } from "@/lib/auth";
-import { logUnauthorized } from "@/lib/log";
+import { logError, logEvent, logUnauthorized } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -110,6 +110,7 @@ export async function GET(req: NextRequest) {
     const tables = (await sql.query(
       `SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename`,
     )) as { tablename: string }[];
+    logEvent("migrate", { outcome: "ok", statements: created.length });
     return NextResponse.json({
       ok: true,
       ensured: created,
@@ -117,6 +118,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    logError("migrate_failed", e);
     return NextResponse.json({ ok: false, error: msg }, { status: 500 });
   }
 }
