@@ -56,3 +56,24 @@ describe("submitMarketOrder (#32)", () => {
     vi.useRealTimers();
   });
 });
+
+describe("getOrderByClientOrderId / cancelOrder (#46)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const resp = (status: number, body = "") => ({ ok: status < 400, status, text: async () => body, json: async () => ({}) });
+
+  it("returns null only for a 404; other errors propagate", async () => {
+    const b = new AlpacaBroker({ keyId: "k", secretKey: "s" });
+    vi.stubGlobal("fetch", vi.fn(async () => resp(404, "not found")));
+    expect(await b.getOrderByClientOrderId("x")).toBeNull();
+    vi.stubGlobal("fetch", vi.fn(async () => resp(401, "nope")));
+    await expect(b.getOrderByClientOrderId("x")).rejects.toThrow("401");
+  });
+
+  it("treats 204 as success and 422 (already done) as a no-op", async () => {
+    const b = new AlpacaBroker({ keyId: "k", secretKey: "s" });
+    vi.stubGlobal("fetch", vi.fn(async () => resp(204)));
+    await expect(b.cancelOrder("o")).resolves.toBeUndefined();
+    vi.stubGlobal("fetch", vi.fn(async () => resp(422, "done")));
+    await expect(b.cancelOrder("o")).resolves.toBeUndefined();
+  });
+});

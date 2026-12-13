@@ -42,6 +42,9 @@ export interface Broker {
     clientOrderId: string,
   ): Promise<OrderResult>;
   getOrderStatus(orderId: string): Promise<OrderStatus>;
+  /** Asks the broker to cancel what's left of an order. Best effort: an order
+   * that already finished is not an error. Re-read the status afterwards. */
+  cancelOrder(orderId: string): Promise<void>;
   /** Looks an order up by the client_order_id it was submitted with — the
    * only way to find it again if the response to the initial submit was
    * lost before a broker order id could be captured. Null if unknown. */
@@ -108,7 +111,7 @@ export class AlpacaBroker implements Broker {
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
       try {
         const res = await fetch(url, { ...init, headers: this.headers });
-        if (res.ok) return (await res.json()) as T;
+        if (res.ok) return (res.status === 204 ? undefined : await res.json()) as T;
         const body = await res.text();
         const err = new Error(`Alpaca ${res.status} ${url}: ${body.slice(0, 300)}`);
         if (res.status === 429 || res.status >= 500) throw err;
@@ -248,6 +251,15 @@ export class AlpacaBroker implements Broker {
     };
   }
 
+  async cancelOrder(orderId: string): Promise<void> {
+    try {
+      await this.request<void>(`${this.baseUrl}/v2/orders/${orderId}`, { method: "DELETE" });
+    } catch (e) {
+      // 422 = already filled/canceled; the caller re-reads the status anyway.
+      if (!String(e).includes("Alpaca 422")) throw e;
+    }
+  }
+
   async getOrderByClientOrderId(clientOrderId: string): Promise<OrderStatus | null> {
     try {
       const raw = await this.request<{
@@ -262,8 +274,10 @@ export class AlpacaBroker implements Broker {
         filledAvgPrice: raw.filled_avg_price ? parseFloat(raw.filled_avg_price) : null,
         filledQty: raw.filled_qty ? parseFloat(raw.filled_qty) : null,
       };
-    } catch {
-      return null;
+    } catch (e) {
+      // Only a confirmed 404 means "no such order"; auth/429/5xx must not look like it (#46).
+      if (String(e).includes("Alpaca 404")) return null;
+      throw e;
     }
   }
 

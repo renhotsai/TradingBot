@@ -252,6 +252,41 @@ describe("TradingEngine.runTick", () => {
     expect(store.positions.get("SPY")!.qty).toBe(10);
   });
 
+  it("cancels an order stuck partially filled after the max age and settles on the filled qty (#46)", async () => {
+    const candles = makeCandles({ closes: meanRevCloses(97.5), timeframeMinutes: 15, now });
+    broker.bars.set("SPY", candles);
+    broker.noImmediateFill.add("SPY");
+    await engine.runTick(now);
+    const pending = [...store.pendingOrders.values()][0];
+    broker.partialFill(pending.brokerOrderId!, 97.5, 10);
+    broker.prices.set("SPY", 97.5);
+
+    await engine.runTick(new Date(now.getTime() + 60_000)); // young: still waiting
+    expect(broker.cancelled).toEqual([]);
+    expect(store.pendingOrders.size).toBe(1);
+
+    const late = await engine.runTick(new Date(now.getTime() + 6 * 60_000));
+    expect(broker.cancelled).toEqual([pending.brokerOrderId]);
+    expect(late.errors.join()).toContain("cancelling the rest");
+    expect(store.pendingOrders.size).toBe(0);
+    expect(store.positions.get("SPY")!.qty).toBe(10);
+  });
+
+  it("drops a stale pending order the broker never heard of, so the stray position is adopted (#46)", async () => {
+    broker.bars.set("SPY", makeCandles({ closes: meanRevCloses(97.5), timeframeMinutes: 15, now }));
+    broker.prices.set("SPY", 97.5);
+    await store.createPendingOrder({
+      clientOrderId: "lost", brokerOrderId: null, symbol: "SPY", side: "buy", purpose: "open", qty: 10,
+      strategy: "mean_reversion", direction: "long", atrAtEntry: 2, trailAtrMult: null,
+      entryPrice: null, entryTime: null, exitReason: null, createdAt: new Date(now.getTime() - 10 * 60_000).toISOString(),
+    });
+    broker.brokerPositions.set("SPY", { symbol: "SPY", side: "long", qty: 10, avgEntryPrice: 97 });
+    const report = await engine.runTick(now);
+    expect(report.errors.join()).toContain("unknown to broker");
+    expect(store.pendingOrders.size).toBe(0);
+    expect(store.positions.get("SPY")?.qty).toBe(10);
+  });
+
   it("does not resubmit a close order while one is pending, and finalizes the trade once confirmed", async () => {
     await seed(store, broker, openPosition({ hardStop: 95.4, qty: 100 }));
     broker.prices.set("SPY", 95.0); // below the hard stop
