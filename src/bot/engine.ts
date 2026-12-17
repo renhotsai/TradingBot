@@ -429,10 +429,18 @@ export class TradingEngine {
   private async syncFills(now: Date, report: TickReport): Promise<void> {
     const latest = await this.store.getLatestFillTime();
     // Re-read an hour back so a late-reported fill can't be skipped.
-    const after = latest ? new Date(new Date(latest).getTime() - 3_600_000).toISOString() : null;
-    await this.store.insertFills(await this.broker.getFillActivities(after), latest === null);
-
+    // First sync: bounded 30-day backfill (not the whole account history).
+    const after = new Date(latest ? new Date(latest).getTime() - 3_600_000 : now.getTime() - 30 * 86_400_000).toISOString();
+    const fetched = await this.broker.getFillActivities(after);
     const cutoff = new Date(now.getTime() - FILL_GRACE_MS).toISOString();
+    if (latest === null) {
+      // Pre-existing history is stored as already checked; a fill newer than the grace window is still checked.
+      await this.store.insertFills(fetched.filter((f) => f.time < cutoff), true);
+      await this.store.insertFills(fetched.filter((f) => f.time >= cutoff), false);
+    } else {
+      await this.store.insertFills(fetched, false);
+    }
+
     const unchecked = await this.store.getUncheckedFills(cutoff);
     if (!unchecked.length) return;
     const known = await this.store.getKnownOrderIds();

@@ -307,6 +307,8 @@ export class AlpacaBroker implements Broker {
       }
       if (raw.length < 100) break;
       pageToken = raw[raw.length - 1].id;
+      // A silently truncated list would later look like a flood of unmatched fills; fail the sync instead.
+      if (page === 19) throw new Error("fills sync: more than 2000 fills in one window");
     }
     return out;
   }
