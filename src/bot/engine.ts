@@ -435,6 +435,8 @@ export class TradingEngine {
     const cutoff = new Date(now.getTime() - FILL_GRACE_MS).toISOString();
     const unchecked = await this.store.getUncheckedFills(cutoff);
     if (!unchecked.length) return;
+    // An order submitted but not yet linked to its broker id would look foreign; check next tick.
+    if ((await this.store.getPendingOrders()).some((o) => !o.brokerOrderId)) return;
     const known = await this.store.getKnownOrderIds();
     for (const f of unchecked) {
       if (!known.has(f.orderId)) {

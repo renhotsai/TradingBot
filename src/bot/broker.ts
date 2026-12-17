@@ -287,7 +287,7 @@ export class AlpacaBroker implements Broker {
   async getFillActivities(after: string | null): Promise<Fill[]> {
     const out: Fill[] = [];
     let pageToken = "";
-    for (let page = 0; page < 20; page++) {
+    for (let page = 0; page < 200; page++) {
       const q = new URLSearchParams({ direction: "asc", page_size: "100" });
       if (after) q.set("after", after);
       if (pageToken) q.set("page_token", pageToken);
