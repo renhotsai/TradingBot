@@ -90,7 +90,8 @@ export const STATEMENTS = [
     "side" text NOT NULL,
     "qty" double precision NOT NULL,
     "price" double precision NOT NULL,
-    "transaction_time" timestamp with time zone NOT NULL
+    "transaction_time" timestamp with time zone NOT NULL,
+    "checked_at" timestamp with time zone
   )`,
 ];
 

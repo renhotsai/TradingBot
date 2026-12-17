@@ -179,6 +179,15 @@ export class MemoryStore implements Store {
   pendingOrders = new Map<number, PendingOrder>();
   private nextPendingId = 1;
   fills: Fill[] = [];
+  checkedFills = new Set<string>();
+
+  async getUncheckedFills(before: string): Promise<Fill[]> {
+    return this.fills.filter((f) => !this.checkedFills.has(f.id) && f.transactionTime <= before);
+  }
+
+  async markFillsChecked(ids: string[]): Promise<void> {
+    ids.forEach((id) => this.checkedFills.add(id));
+  }
 
   async getLatestFillTime(): Promise<string | null> {
     return this.fills.map((f) => f.transactionTime).sort().at(-1) ?? null;

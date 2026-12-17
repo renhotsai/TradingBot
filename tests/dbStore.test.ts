@@ -113,6 +113,9 @@ describe("DbStore fills (#47)", () => {
       entryPrice: 100, exitPrice: 101, pnl: 1, exitReason: "signal", entryTime: "2026-12-17T15:00:00.000Z",
       entryOrderId: "o2", exitOrderId: "o9",
     });
+    expect((await store.getUncheckedFills("2026-12-17T15:00:00.000Z")).map((x) => x.id).sort()).toEqual(["a1", "a2", "a3"]);
+    await store.markFillsChecked(["a1", "a2"], "2026-12-17T16:00:00.000Z");
+    expect((await store.getUncheckedFills("2026-12-17T15:00:00.000Z")).map((x) => x.id)).toEqual(["a3"]);
     expect(await store.untrackedOrderIds(["o1", "o2", "o3", "o9"])).toEqual(["o3"]);
   });
 });

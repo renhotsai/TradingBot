@@ -1,5 +1,5 @@
 {
-  "id": "314b3c9f-63c0-4fa0-bd89-e4a7af2b144c",
+  "id": "e8cb83a8-155c-4464-8187-9e29ce35777d",
   "prevId": "60bebc83-c162-465c-b9f9-20790daa4f13",
   "version": "7",
   "dialect": "postgresql",
@@ -184,6 +184,12 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},

@@ -98,6 +98,8 @@ export const fills = pgTable("fills", {
   qty: doublePrecision("qty").notNull(),
   price: doublePrecision("price").notNull(),
   transactionTime: timestamp("transaction_time", { withTimezone: true }).notNull(),
+  /** When the orphan check last looked at this fill; null = not checked yet. */
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
 });
 
 export const botState = pgTable("bot_state", {

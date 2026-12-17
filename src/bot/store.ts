@@ -137,6 +137,9 @@ export interface Store {
   getLatestFillTime(): Promise<string | null>;
   /** Stores fills idempotently by activity id; returns only the ones that were new. */
   insertFills(fills: Fill[]): Promise<Fill[]>;
+  /** Fills not yet orphan-checked whose transaction time is at or before `before`. */
+  getUncheckedFills(before: string): Promise<Fill[]>;
+  markFillsChecked(ids: string[], at: string): Promise<void>;
   /** Of these Alpaca order ids, the ones no trade, open position or pending order knows about. */
   untrackedOrderIds(orderIds: string[]): Promise<string[]>;
 }

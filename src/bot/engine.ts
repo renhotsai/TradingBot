@@ -243,22 +243,33 @@ export class TradingEngine {
   }
 
   /**
-   * #47: pulls Alpaca's fills into the fills table and flags any new fill
-   * whose order no trade, open position or pending order knows about.
+   * #47: pulls Alpaca's fills into the fills table, then flags every fill
+   * (once) whose order no trade, open position or pending order knows about.
+   * Fetch overlaps the newest stored fill so late or same-timestamp fills are
+   * not lost; the check waits a short grace so an order reconcile is still
+   * attaching its id is not flagged, and re-runs next tick if it fails.
    * First run starts a few minutes back so history before order ids were
    * recorded is not flagged (#48 backfills that).
    */
   private async syncFills(now: Date, report: TickReport): Promise<void> {
     try {
-      const after = (await this.store.getLatestFillTime()) ?? new Date(now.getTime() - 5 * 60_000).toISOString();
-      const added = await this.store.insertFills(await this.broker.getFills(after));
-      const orphans = await this.store.untrackedOrderIds([...new Set(added.map((f) => f.orderId))]);
-      for (const orderId of orphans) {
-        const f = added.find((x) => x.orderId === orderId)!;
-        report.errors.push(`FILL without a trade: order ${orderId} ${f.side} ${f.qty} ${f.symbol} @ ${f.price} (${f.transactionTime})`);
-      }
+      const latest = await this.store.getLatestFillTime();
+      const after = latest
+        ? new Date(new Date(latest).getTime() - 2 * 60_000).toISOString()
+        : new Date(now.getTime() - 5 * 60_000).toISOString();
+      await this.store.insertFills(await this.broker.getFills(after));
     } catch (e) {
       report.errors.push(`fill-sync: ${message(e)}`);
+    }
+    try {
+      const due = await this.store.getUncheckedFills(new Date(now.getTime() - 2 * 60_000).toISOString());
+      const orphans = new Set(await this.store.untrackedOrderIds([...new Set(due.map((f) => f.orderId))]));
+      for (const f of due.filter((x) => orphans.has(x.orderId))) {
+        report.errors.push(`FILL without a trade: order ${f.orderId} ${f.side} ${f.qty} ${f.symbol} @ ${f.price} (${f.transactionTime})`);
+      }
+      await this.store.markFillsChecked(due.map((f) => f.id), now.toISOString());
+    } catch (e) {
+      report.errors.push(`fill-check: ${message(e)}`);
     }
   }
 

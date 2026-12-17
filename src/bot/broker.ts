@@ -303,8 +303,9 @@ export class AlpacaBroker implements Broker {
           transactionTime: a.transaction_time,
         });
       }
-      if (raw.length < 100) break;
-      pageToken = raw[raw.length - 1].id;
+      const next = raw[raw.length - 1]?.id;
+      if (raw.length < 100 || next === pageToken) break; // short page, or Alpaca ignored page_token
+      pageToken = next;
     }
     return fills;
   }

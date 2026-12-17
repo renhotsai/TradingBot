@@ -124,7 +124,7 @@ describe("TradingEngine.runTick", () => {
   it("flags a fill no trade, position or pending order knows about, once (#47)", async () => {
     broker.fills.push({
       id: "act-x", orderId: "ghost", symbol: "SPY", side: "buy", qty: 5, price: 100,
-      transactionTime: new Date(now.getTime() - 60_000).toISOString(),
+      transactionTime: new Date(now.getTime() - 4 * 60_000).toISOString(),
     });
     const first = await engine.runTick(now);
     expect(first.errors.join(" ")).toContain("FILL without a trade: order ghost");
