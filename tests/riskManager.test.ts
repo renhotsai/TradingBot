@@ -27,6 +27,7 @@ function position(overrides: Partial<Position>): Position {
     symbol: "SPY",
     strategy: "mean_reversion",
     direction: "long",
+    entryOrderId: null,
     qty: 100,
     entryPrice: 100,
     entryTime: "2026-07-20T14:00:00Z",

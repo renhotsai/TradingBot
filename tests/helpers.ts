@@ -1,7 +1,7 @@
 import type { InstrumentConfig } from "@/config";
 import type { AccountInfo, Broker, BrokerPosition, OrderResult, OrderStatus } from "@/bot/broker";
 import type { Candle } from "@/bot/strategies/types";
-import type { BotState, PendingOrder, Position, Store, TradeRecord } from "@/bot/store";
+import type { BotState, Fill, PendingOrder, Position, Store, TradeRecord } from "@/bot/store";
 
 /**
  * Build `count` candles of `timeframeMinutes` bars ending with a bar that has
@@ -89,6 +89,7 @@ export class FakeBroker implements Broker {
     this.orderMeta.set(orderId, { symbol: instrument.symbol, side });
     this.clientOrderIds.set(clientOrderId, orderId);
     if (price !== null) this.applyFill(instrument.symbol, side, qty, price);
+    if (price !== null) this.recordFill(orderId, instrument.symbol, side, qty, price);
     return { orderId, filledAvgPrice: status.filledAvgPrice, filledQty: status.filledQty };
   }
 
@@ -105,6 +106,13 @@ export class FakeBroker implements Broker {
 
   async getOpenPositions(): Promise<BrokerPosition[]> {
     return [...this.brokerPositions.values()];
+  }
+
+  /** Fills Alpaca would report; every confirmed fill is appended (tests may also push extra ones). */
+  fills: Fill[] = [];
+
+  async getFills(after: string): Promise<Fill[]> {
+    return this.fills.filter((f) => f.transactionTime > after);
   }
 
   async getOpenPosition(symbol: string): Promise<BrokerPosition | null> {
@@ -129,6 +137,10 @@ export class FakeBroker implements Broker {
   /** Test helper: the order ended (canceled/expired) with what had filled so far. */
   endOrder(orderId: string, status: "canceled" | "expired", filledAvgPrice: number | null, filledQty: number | null): void {
     this.orderRecords.set(orderId, { orderId, status, filledAvgPrice, filledQty });
+  }
+
+  private recordFill(orderId: string, symbol: string, side: "buy" | "sell", qty: number, price: number): void {
+    this.fills.push({ id: `act-${this.fills.length + 1}`, orderId, symbol, side, qty, price, transactionTime: new Date(Date.UTC(2100, 0, 1, 0, 0, this.fills.length)).toISOString() });
   }
 
   private applyFill(symbol: string, side: "buy" | "sell", qty: number, price: number): void {
@@ -166,6 +178,35 @@ export class MemoryStore implements Store {
   locked = false;
   pendingOrders = new Map<number, PendingOrder>();
   private nextPendingId = 1;
+  fills: Fill[] = [];
+  checkedFills = new Set<string>();
+
+  async getUncheckedFills(before: string): Promise<Fill[]> {
+    return this.fills.filter((f) => !this.checkedFills.has(f.id) && f.transactionTime <= before);
+  }
+
+  async markFillsChecked(ids: string[]): Promise<void> {
+    ids.forEach((id) => this.checkedFills.add(id));
+  }
+
+  async getLatestFillTime(): Promise<string | null> {
+    return this.fills.map((f) => f.transactionTime).sort().at(-1) ?? null;
+  }
+
+  async insertFills(fills: Fill[]): Promise<Fill[]> {
+    const added = fills.filter((f) => !this.fills.some((x) => x.id === f.id));
+    this.fills.push(...added);
+    return added;
+  }
+
+  async untrackedOrderIds(orderIds: string[]): Promise<string[]> {
+    const known = new Set<string | null>([
+      ...this.trades.flatMap((t) => [t.entryOrderId, t.exitOrderId]),
+      ...this.positions.values().map((p) => p.entryOrderId),
+      ...[...this.pendingOrders.values()].map((p) => p.brokerOrderId),
+    ]);
+    return orderIds.filter((id) => !known.has(id));
+  }
 
   async getBotState(): Promise<BotState> {
     return {

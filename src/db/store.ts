@@ -1,9 +1,10 @@
 import { randomUUID } from "crypto";
-import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { getDb, schema } from "./index";
 import type {
   BotState,
+  Fill,
   PendingOrder,
   Position,
   Store,
@@ -130,6 +131,7 @@ export class DbStore implements Store {
       trailStop: r.trailStop,
       trailAtrMult: r.trailAtrMult,
       lastPrice: r.lastPrice,
+      entryOrderId: r.entryOrderId,
     }));
   }
 
@@ -147,6 +149,7 @@ export class DbStore implements Store {
       trailStop: p.trailStop,
       trailAtrMult: p.trailAtrMult,
       lastPrice: p.lastPrice,
+      entryOrderId: p.entryOrderId,
     };
     await this.db
       .insert(schema.positions)
@@ -172,6 +175,8 @@ export class DbStore implements Store {
       pnl: t.pnl,
       exitReason: t.exitReason,
       entryTime: new Date(t.entryTime),
+      entryOrderId: t.entryOrderId,
+      exitOrderId: t.exitOrderId,
     });
   }
 
@@ -220,6 +225,7 @@ export class DbStore implements Store {
       entryPrice: r.entryPrice,
       entryTime: r.entryTime?.toISOString() ?? null,
       exitReason: r.exitReason as TradeRecord["exitReason"] | null,
+      entryOrderId: r.entryOrderId,
       createdAt: r.createdAt.toISOString(),
     }));
   }
@@ -241,6 +247,7 @@ export class DbStore implements Store {
         entryPrice: order.entryPrice,
         entryTime: order.entryTime ? new Date(order.entryTime) : null,
         exitReason: order.exitReason,
+        entryOrderId: order.entryOrderId,
         createdAt: new Date(order.createdAt),
       })
       .returning();
@@ -252,6 +259,59 @@ export class DbStore implements Store {
       .update(schema.pendingOrders)
       .set({ brokerOrderId })
       .where(eq(schema.pendingOrders.id, id));
+  }
+
+  async getLatestFillTime(): Promise<string | null> {
+    const [row] = await this.db
+      .select({ time: schema.fills.transactionTime })
+      .from(schema.fills)
+      .orderBy(desc(schema.fills.transactionTime))
+      .limit(1);
+    return row?.time.toISOString() ?? null;
+  }
+
+  async insertFills(fills: Fill[]): Promise<Fill[]> {
+    if (fills.length === 0) return [];
+    const rows = await this.db
+      .insert(schema.fills)
+      .values(fills.map((f) => ({ ...f, transactionTime: new Date(f.transactionTime) })))
+      .onConflictDoNothing()
+      .returning({ id: schema.fills.id });
+    const added = new Set(rows.map((r) => r.id));
+    return fills.filter((f) => added.has(f.id));
+  }
+
+  async getUncheckedFills(before: string): Promise<Fill[]> {
+    const rows = await this.db
+      .select()
+      .from(schema.fills)
+      .where(and(isNull(schema.fills.checkedAt), lte(schema.fills.transactionTime, new Date(before))));
+    return rows.map((r) => ({
+      id: r.id,
+      orderId: r.orderId,
+      symbol: r.symbol,
+      side: r.side as "buy" | "sell",
+      qty: r.qty,
+      price: r.price,
+      transactionTime: r.transactionTime.toISOString(),
+    }));
+  }
+
+  async markFillsChecked(ids: string[], at: string): Promise<void> {
+    if (ids.length === 0) return;
+    await this.db.update(schema.fills).set({ checkedAt: new Date(at) }).where(inArray(schema.fills.id, ids));
+  }
+
+  async untrackedOrderIds(orderIds: string[]): Promise<string[]> {
+    if (orderIds.length === 0) return [];
+    const known = await Promise.all([
+      this.db.select({ id: schema.trades.entryOrderId }).from(schema.trades).where(inArray(schema.trades.entryOrderId, orderIds)),
+      this.db.select({ id: schema.trades.exitOrderId }).from(schema.trades).where(inArray(schema.trades.exitOrderId, orderIds)),
+      this.db.select({ id: schema.positions.entryOrderId }).from(schema.positions).where(inArray(schema.positions.entryOrderId, orderIds)),
+      this.db.select({ id: schema.pendingOrders.brokerOrderId }).from(schema.pendingOrders).where(inArray(schema.pendingOrders.brokerOrderId, orderIds)),
+    ]);
+    const seen = new Set(known.flat().map((r) => r.id));
+    return orderIds.filter((id) => !seen.has(id));
   }
 
   async deletePendingOrder(id: number): Promise<void> {
