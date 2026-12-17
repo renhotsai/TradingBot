@@ -315,6 +315,52 @@ describe("TradingEngine.runTick", () => {
     expect(store.trades[0].exitReason).toBe("hard_stop");
   });
 
+  it("records entry/exit order ids on the trade (#47)", async () => {
+    await seed(store, broker, openPosition({ hardStop: 95.4, qty: 100, entryOrderId: "entry-1" }));
+    broker.prices.set("SPY", 95.0);
+    broker.bars.set("SPY", []);
+    await engine.runTick(now);
+    expect(store.trades).toHaveLength(1);
+    expect(store.trades[0].entryOrderId).toBe("entry-1");
+    expect(store.trades[0].exitOrderId).toBeTruthy();
+  });
+
+  describe("fills sync (#47)", () => {
+    const fill = (id: string, orderId: string, time: string) => ({
+      activityId: id, orderId, symbol: "SPY", side: "sell", qty: 5, price: 100, time,
+    });
+
+    it("backfills silently the first time, then flags only new unmatched fills after the grace period", async () => {
+      broker.bars.set("SPY", []);
+      broker.fillActivities = [fill("a1", "legacy-order", "2026-07-20T10:00:00Z")];
+      expect((await engine.runTick(now)).errors).toEqual([]);
+      expect(store.fills.get("a1")?.checked).toBe(true);
+
+      // New unknown fill inside the grace window: stored, not yet reported.
+      broker.fillActivities.push(fill("a2", "mystery", "2026-07-20T17:55:00Z"));
+      expect((await engine.runTick(now)).errors).toEqual([]);
+      expect(store.fills.has("a2")).toBe(true);
+
+      // Later it is still unmatched: reported once.
+      const later = new Date(now.getTime() + 11 * 60_000);
+      const r = await engine.runTick(later);
+      expect(r.errors.join()).toContain("a2");
+      expect((await engine.runTick(new Date(later.getTime() + 60_000))).errors).toEqual([]);
+    });
+
+    it("does not flag fills whose order the bot recorded", async () => {
+      broker.bars.set("SPY", []);
+      broker.fillActivities = [fill("a1", "legacy-order", "2026-07-20T10:00:00Z")];
+      await engine.runTick(now);
+      await store.upsertPosition(openPosition({ entryOrderId: "known-order" }));
+      broker.brokerPositions.set("SPY", { symbol: "SPY", side: "long", qty: 100, avgEntryPrice: 97.4 });
+      broker.prices.set("SPY", 97.4);
+      broker.fillActivities.push(fill("a2", "known-order", "2026-07-20T17:00:00Z"));
+      expect((await engine.runTick(now)).errors).toEqual([]);
+      expect(store.fills.get("a2")?.checked).toBe(true);
+    });
+  });
+
   it("keeps the position (reduced qty, same stop) when a close is cancelled after a partial fill (#32)", async () => {
     await seed(store, broker, openPosition({ hardStop: 95.4, qty: 100 }));
     broker.prices.set("SPY", 95.0);

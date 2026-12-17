@@ -1,5 +1,6 @@
 import { timeframeString, type InstrumentConfig } from "@/config";
 import type { Candle, Direction } from "./strategies/types";
+import type { Fill } from "./store";
 
 export interface AccountInfo {
   equity: number;
@@ -54,6 +55,8 @@ export interface Broker {
    * right after every fill, rather than trusting its own records alone. */
   getOpenPositions(): Promise<BrokerPosition[]>;
   getOpenPosition(symbol: string): Promise<BrokerPosition | null>;
+  /** FILL activities after the given time (all of them when null), oldest first (#47). */
+  getFillActivities(after: string | null): Promise<Fill[]>;
 }
 
 const DATA_URL = "https://data.alpaca.markets";
@@ -279,6 +282,33 @@ export class AlpacaBroker implements Broker {
       if (String(e).includes("Alpaca 404")) return null;
       throw e;
     }
+  }
+
+  async getFillActivities(after: string | null): Promise<Fill[]> {
+    const out: Fill[] = [];
+    let pageToken = "";
+    for (let page = 0; page < 20; page++) {
+      const q = new URLSearchParams({ direction: "asc", page_size: "100" });
+      if (after) q.set("after", after);
+      if (pageToken) q.set("page_token", pageToken);
+      const raw = await this.request<
+        { id: string; order_id: string; symbol: string; side: string; qty: string; price: string; transaction_time: string }[]
+      >(`${this.baseUrl}/v2/account/activities/FILL?${q}`);
+      for (const a of raw) {
+        out.push({
+          activityId: a.id,
+          orderId: a.order_id,
+          symbol: a.symbol,
+          side: a.side,
+          qty: parseFloat(a.qty),
+          price: parseFloat(a.price),
+          time: a.transaction_time,
+        });
+      }
+      if (raw.length < 100) break;
+      pageToken = raw[raw.length - 1].id;
+    }
+    return out;
   }
 
   async getOpenPositions(): Promise<BrokerPosition[]> {
