@@ -92,3 +92,27 @@ describe("DbStore restart reset (#31)", () => {
     expect(rows[0].baseline_equity).toBe(75_000);
   });
 });
+
+describe("DbStore fills (#47)", () => {
+  it("inserts idempotently by activity id, and finds orders no trade/position/pending order knows", async () => {
+    const { store } = await freshStore();
+    const f = (id: string, orderId: string) => ({
+      id, orderId, symbol: "SPY", side: "buy" as const, qty: 1, price: 100, transactionTime: "2026-12-17T15:00:00.000Z",
+    });
+    expect(await store.insertFills([f("a1", "o1"), f("a2", "o2")])).toHaveLength(2);
+    expect(await store.insertFills([f("a1", "o1"), f("a3", "o3")])).toEqual([f("a3", "o3")]);
+    expect(await store.getLatestFillTime()).toBe("2026-12-17T15:00:00.000Z");
+
+    await store.createPendingOrder({
+      clientOrderId: "c", brokerOrderId: "o1", symbol: "SPY", side: "buy", purpose: "open", qty: 1,
+      strategy: "mean_reversion", direction: "long", atrAtEntry: 1, trailAtrMult: null, entryPrice: null,
+      entryTime: null, exitReason: null, entryOrderId: null, createdAt: "2026-12-17T15:00:00.000Z",
+    });
+    await store.insertTrade({
+      closedAt: "2026-12-17T16:00:00.000Z", symbol: "SPY", strategy: "mean_reversion", direction: "long", qty: 1,
+      entryPrice: 100, exitPrice: 101, pnl: 1, exitReason: "signal", entryTime: "2026-12-17T15:00:00.000Z",
+      entryOrderId: "o2", exitOrderId: "o9",
+    });
+    expect(await store.untrackedOrderIds(["o1", "o2", "o3", "o9"])).toEqual(["o3"]);
+  });
+});

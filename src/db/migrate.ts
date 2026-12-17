@@ -78,6 +78,20 @@ export const STATEMENTS = [
   `ALTER TABLE "bot_state" ADD COLUMN IF NOT EXISTS "reset_requested_at" timestamp with time zone`,
   `ALTER TABLE "bot_state" ADD COLUMN IF NOT EXISTS "baseline_time" timestamp with time zone`,
   `ALTER TABLE "bot_state" ADD COLUMN IF NOT EXISTS "baseline_equity" double precision`,
+  // #47: Alpaca order ids on trades/positions/pending orders, and the synced fills.
+  `ALTER TABLE "trades" ADD COLUMN IF NOT EXISTS "entry_order_id" text`,
+  `ALTER TABLE "trades" ADD COLUMN IF NOT EXISTS "exit_order_id" text`,
+  `ALTER TABLE "positions" ADD COLUMN IF NOT EXISTS "entry_order_id" text`,
+  `ALTER TABLE "pending_orders" ADD COLUMN IF NOT EXISTS "entry_order_id" text`,
+  `CREATE TABLE IF NOT EXISTS "fills" (
+    "id" text PRIMARY KEY NOT NULL,
+    "order_id" text NOT NULL,
+    "symbol" text NOT NULL,
+    "side" text NOT NULL,
+    "qty" double precision NOT NULL,
+    "price" double precision NOT NULL,
+    "transaction_time" timestamp with time zone NOT NULL
+  )`,
 ];
 
 const MISSING_RE = /(column|relation) .* does not exist/;
