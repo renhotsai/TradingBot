@@ -134,11 +134,14 @@ changes under `scheduler/` deploys the Worker automatically.
 
 | Instrument | Strategy | Timeframe | Rules |
 |---|---|---|---|
-| SPY | Mean reversion | 15 min | 20-period SMA ± std-dev; enter beyond ±1.5σ, exit at the SMA |
-| QQQ | Mean reversion | 15 min | Same, with a ±1.8σ threshold |
-| BTC/USD | Momentum breakout | 1 hour | 20-period high/low breakout with ≥1.5× avg volume; 2×ATR trailing stop |
-| GLD | Trend following | 4 hour | 50/200 EMA cross; 3×ATR trailing stop |
+| SPY, QQQ, GLD, BTC/USD | 12-month momentum | daily | Long (25% of equity each) while the last close is above the close 252 bars earlier, otherwise flat; never short; 6×ATR disaster stop |
 | USO | Trend following | 4 hour | 50/200 EMA cross; 3×ATR trailing stop |
+
+The 15-minute mean reversion that used to run on SPY/QQQ (and the BTC
+breakout and GLD EMA cross) were replaced after backtests showed no edge once
+slippage was counted (`scripts/backtest.ts`) and daily trend rules roughly
+halved drawdown versus buy and hold (`scripts/backtest-trend.ts`). The old
+strategy code stays in the repo and is still covered by tests.
 
 **Risk management (all strategies)**
 

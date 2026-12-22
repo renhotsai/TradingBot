@@ -22,6 +22,7 @@ import {
 } from "./riskManager";
 import { meanReversionSignal } from "./strategies/meanReversion";
 import { momentumBreakoutSignal } from "./strategies/momentumBreakout";
+import { momentum12mSignal } from "./strategies/momentum12m";
 import { trendFollowingSignal } from "./strategies/trendFollowing";
 import type {
   Candle,
@@ -50,7 +51,14 @@ function decide(
       return momentumBreakoutSignal(candles, position, instrument.momentumBreakout!);
     case "trend_following":
       return trendFollowingSignal(candles, position, instrument.trendFollowing!);
+    case "momentum_12m":
+      return momentum12mSignal(candles, instrument.momentum12m!);
   }
+}
+
+/** Hard stop distance in ATRs: 1 for the short-term strategies, wider for daily momentum. */
+function stopAtrMult(symbol: string): number {
+  return INSTRUMENTS.find((i) => i.symbol === symbol)?.momentum12m?.stopAtrMult ?? 1;
 }
 
 function trailAtrMult(instrument: InstrumentConfig): number | null {
@@ -424,7 +432,7 @@ export class TradingEngine {
           entryPrice: bp.avgEntryPrice,
           entryTime: now.toISOString(),
           atrAtEntry: atr,
-          hardStop: hardStopPrice(bp.avgEntryPrice, bp.side, atr),
+          hardStop: hardStopPrice(bp.avgEntryPrice, bp.side, stopAtrMult(instrument.symbol) * atr),
           watermark: bp.avgEntryPrice,
           trailStop: tMult !== null ? hardStopPrice(bp.avgEntryPrice, bp.side, tMult * atr) : null,
           trailAtrMult: tMult,
@@ -462,7 +470,7 @@ export class TradingEngine {
         entryPrice: fillPrice,
         entryTime: po.createdAt,
         atrAtEntry: atr,
-        hardStop: hardStopPrice(fillPrice, po.direction, atr),
+        hardStop: hardStopPrice(fillPrice, po.direction, stopAtrMult(po.symbol) * atr),
         watermark: fillPrice,
         trailStop:
           po.trailAtrMult !== null
@@ -563,7 +571,7 @@ export class TradingEngine {
       return;
     }
 
-    if (correlationBlocked(instrument.symbol, decision, allPositions)) {
+    if (instrument.strategy !== "momentum_12m" && correlationBlocked(instrument.symbol, decision, allPositions)) {
       report.actions.push(
         `${instrument.symbol}: long blocked by correlation filter (SPY & QQQ already long)`,
       );
@@ -634,6 +642,7 @@ export class TradingEngine {
       price: referencePrice,
       isCrypto: instrument.assetClass === "crypto",
       openNotional: await this.openNotional(allPositions),
+      targetWeight: instrument.momentum12m?.targetWeight,
     });
     if (qty <= 0) {
       report.actions.push(`${instrument.symbol}: sized to 0, skipping entry`);

@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { INSTRUMENTS, timeframeString, type InstrumentConfig } from "@/config";
 import { TradingEngine, completedCandles, shouldSnapshotEquity, tradingDate } from "@/bot/engine";
 import { computeAtr } from "@/bot/riskManager";
 import { emaSeries } from "@/bot/strategies/trendFollowing";
@@ -6,6 +7,19 @@ import type { Position } from "@/bot/store";
 import { FakeBroker, MemoryStore, makeCandles } from "./helpers";
 
 const now = new Date("2026-07-20T18:00:00Z");
+
+// The live config now runs daily momentum; these tests exercise the engine's
+// generic paths through the original short-term strategies, so swap them in.
+const LIVE_INSTRUMENTS = [...INSTRUMENTS];
+const equityBase = { assetClass: "equity", canShort: true } as const;
+const LEGACY_INSTRUMENTS: InstrumentConfig[] = [
+  { ...equityBase, symbol: "SPY", strategy: "mean_reversion", timeframeMinutes: 15, barsToFetch: 200, meanReversion: { period: 20, zThreshold: 1.5, trendBars: 130 } },
+  { ...equityBase, symbol: "QQQ", strategy: "mean_reversion", timeframeMinutes: 15, barsToFetch: 200, meanReversion: { period: 20, zThreshold: 1.8, trendBars: 130 } },
+  { symbol: "BTC/USD", assetClass: "crypto", strategy: "momentum_breakout", timeframeMinutes: 60, barsToFetch: 120, canShort: false, momentumBreakout: { period: 20, volumeMult: 1.5, trailAtrMult: 2 } },
+  { ...equityBase, symbol: "GLD", strategy: "trend_following", timeframeMinutes: 240, barsToFetch: 500, trendFollowing: { emaFast: 50, emaSlow: 200, trailAtrMult: 3 } },
+  { ...equityBase, symbol: "USO", strategy: "trend_following", timeframeMinutes: 240, barsToFetch: 500, trendFollowing: { emaFast: 50, emaSlow: 200, trailAtrMult: 3 } },
+];
+const useInstruments = (list: InstrumentConfig[]) => INSTRUMENTS.splice(0, INSTRUMENTS.length, ...list);
 
 function meanRevCloses(finalClose: number): number[] {
   return [
@@ -62,10 +76,12 @@ describe("TradingEngine.runTick", () => {
   let engine: TradingEngine;
 
   beforeEach(() => {
+    useInstruments(LEGACY_INSTRUMENTS);
     broker = new FakeBroker();
     store = new MemoryStore();
     engine = new TradingEngine(broker, store);
   });
+  afterEach(() => useInstruments(LIVE_INSTRUMENTS));
 
   it("opens an ATR-sized long on a mean-reversion signal and doesn't re-fire on the same bar", async () => {
     const candles = makeCandles({ closes: meanRevCloses(97.5), timeframeMinutes: 15, now });
@@ -702,5 +718,38 @@ describe("tradingDate", () => {
     // 01:00 UTC on July 21 is still July 20 in New York (UTC-4).
     expect(tradingDate(new Date("2026-07-21T01:00:00Z"))).toBe("2026-07-20");
     expect(tradingDate(new Date("2026-07-21T12:00:00Z"))).toBe("2026-07-21");
+  });
+});
+
+describe("daily 12-month momentum (live config)", () => {
+  const day = 1440;
+  const closes = (last: number) => [100, ...Array.from({ length: 260 }, () => 100), last];
+
+  it("buys SPY at 25% of equity with a 6-ATR hard stop, and exits when the signal turns", async () => {
+    const broker = new FakeBroker();
+    const store = new MemoryStore();
+    const engine = new TradingEngine(broker, store);
+    broker.bars.set("SPY", makeCandles({ closes: closes(110), timeframeMinutes: day, now }));
+    broker.prices.set("SPY", 110);
+
+    const report = await engine.runTick(now);
+    expect(report.errors).toEqual([]);
+    const pos = store.positions.get("SPY")!;
+    expect(pos.direction).toBe("long");
+    expect(pos.qty).toBe(Math.floor((100_000 * 0.25) / 110));
+    expect(pos.hardStop).toBeCloseTo(pos.entryPrice - 6 * pos.atrAtEntry);
+
+    // A day later the latest close is below the close 252 bars earlier.
+    const later = new Date(now.getTime() + 3 * day * 60_000);
+    broker.bars.set("SPY", makeCandles({ closes: closes(90), timeframeMinutes: day, now: later }));
+    broker.prices.set("SPY", 90);
+    await engine.runTick(later);
+    expect(store.positions.has("SPY")).toBe(false);
+  });
+});
+
+describe("timeframeString", () => {
+  it("maps minutes to Alpaca timeframes, daily as 1Day", () => {
+    expect([15, 60, 240, 1440].map(timeframeString)).toEqual(["15Min", "1Hour", "4Hour", "1Day"]);
   });
 });
