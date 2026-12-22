@@ -52,6 +52,10 @@ interface Variant {
   trendFilter: boolean; // no entries against the N-bar trend
   cooldownBars: number; // after a stop-out, skip entries on that symbol
   stopAtr: number;
+  /** Per-symbol notional cap as a fraction of equity (1 = no extra cap beyond maxLeverage). */
+  perSymbolCap: number;
+  /** true: size = 1% equity / (stopAtr x ATR), so a stop-out still costs ~1%; false: size stays 1% / ATR. */
+  scaleQtyToStop: boolean;
 }
 
 const BARS_PER_DAY = 26;
@@ -68,7 +72,8 @@ function atr(c: Candle[], end: number, period = 14): number | null {
   return a;
 }
 
-function simulate(data: Record<string, Candle[]>, v: Variant, from: number, to: number) {
+function simulate(data: Record<string, Candle[]>, v: Variant, from: number, to: number, slipBps = 0) {
+  const slip = slipBps / 10_000; // adverse move on every fill, entry and exit
   let equity = 100_000;
   const BUYING_POWER = 4; // bot is only capped by 4x margin buying power
   type Pos = { dir: 1 | -1; qty: number; entry: number; stop: number; entryIdx: number };
@@ -84,7 +89,7 @@ function simulate(data: Record<string, Candle[]>, v: Variant, from: number, to: 
   for (const s of SYMBOLS) idx[s.symbol] = new Map(data[s.symbol].map((b, i) => [b.time, i]));
   const close = (sym: string, price: number, reason: "stop" | "signal") => {
     const p = pos[sym]!;
-    const pnl = (price - p.entry) * p.qty * p.dir;
+    const pnl = (price * (1 - p.dir * slip) - p.entry) * p.qty * p.dir;
     equity += pnl;
     trades++;
     if (pnl > 0) wins++;
@@ -120,9 +125,9 @@ function simulate(data: Record<string, Candle[]>, v: Variant, from: number, to: 
         if (!a || a <= 0) continue;
         const heldNotional = Object.entries(pos).reduce((s, [sy, q]) => s + (q ? q.qty * lastClose[sy] : 0), 0);
         const cap = Math.min(v.maxLeverage, BUYING_POWER) * equity - heldNotional;
-        const qty = Math.floor(Math.min((equity * 0.01) / a, cap / b.close));
+        const qty = Math.floor(Math.min((equity * 0.01) / (a * (v.scaleQtyToStop ? v.stopAtr : 1)), cap / b.close, (v.perSymbolCap * equity) / b.close));
         if (qty <= 0) continue;
-        pos[symbol] = { dir, qty, entry: b.close, stop: b.close - dir * v.stopAtr * a, entryIdx: i };
+        pos[symbol] = { dir, qty, entry: b.close * (1 + dir * slip), stop: b.close - dir * v.stopAtr * a, entryIdx: i };
       }
     }
     // mark-to-market for drawdown
@@ -139,23 +144,26 @@ function run() {
   const data = JSON.parse(readFileSync(DATA, "utf8")) as Record<string, Candle[]>;
   const all = data.SPY.map((b) => Date.parse(b.time));
   const t0 = all[0], t1 = all[all.length - 1] + 1;
-  const split = t0 + (t1 - t0) * 0.6; // variants were compared on both halves; the later 40% is a sanity check, not a clean holdout
+  const cuts = [0, 1, 2, 3].map((k) => t0 + ((t1 - t0) * k) / 3); // thirds, to see consistency
+  const live = { maxLeverage: 1, trendFilter: true, cooldownBars: 8, stopAtr: 1, perSymbolCap: 1, scaleQtyToStop: false };
   const variants: Variant[] = [
-    { name: "baseline (4x, 1ATR)", maxLeverage: 4, trendFilter: false, cooldownBars: 0, stopAtr: 1 },
-    { name: "cap 1x", maxLeverage: 1, trendFilter: false, cooldownBars: 0, stopAtr: 1 },
-    { name: "cap 2x", maxLeverage: 2, trendFilter: false, cooldownBars: 0, stopAtr: 1 },
-    { name: "trend filter", maxLeverage: 4, trendFilter: true, cooldownBars: 0, stopAtr: 1 },
-    { name: "cooldown 8 bars", maxLeverage: 4, trendFilter: false, cooldownBars: 8, stopAtr: 1 },
-    { name: "stop 2 ATR", maxLeverage: 4, trendFilter: false, cooldownBars: 0, stopAtr: 2 },
-    { name: "cap 1x+trend+cooldown", maxLeverage: 1, trendFilter: true, cooldownBars: 8, stopAtr: 1 },
-    { name: "cap 2x+trend+cooldown", maxLeverage: 2, trendFilter: true, cooldownBars: 8, stopAtr: 1 },
-    { name: "cap 1x+trend+cd+2ATR", maxLeverage: 1, trendFilter: true, cooldownBars: 8, stopAtr: 2 },
+    { name: "live (1x, trend, cd, 1ATR)", ...live },
+    { name: "per-symbol cap 50%", ...live, perSymbolCap: 0.5 },
+    { name: "stop 1.5ATR, same qty", ...live, stopAtr: 1.5 },
+    { name: "stop 1.5ATR, qty scaled", ...live, stopAtr: 1.5, scaleQtyToStop: true },
+    { name: "stop 2ATR, same qty", ...live, stopAtr: 2 },
+    { name: "stop 2ATR, qty scaled", ...live, stopAtr: 2, scaleQtyToStop: true },
+    { name: "cap50% + stop2 scaled", ...live, perSymbolCap: 0.5, stopAtr: 2, scaleQtyToStop: true },
   ];
-  const fmt = (r: ReturnType<typeof simulate>) =>
-    `ret ${r.ret.toFixed(1).padStart(6)}%  dd ${r.maxDd.toFixed(1).padStart(5)}%  n ${String(r.trades).padStart(3)}  win ${r.winRate.toFixed(0)}%  stop ${r.stopShare.toFixed(0)}%`;
-  console.log(`window ${new Date(t0).toISOString().slice(0, 10)} .. ${new Date(t1).toISOString().slice(0, 10)}, split ${new Date(split).toISOString().slice(0, 10)}`);
-  for (const v of variants) {
-    console.log(v.name.padEnd(24), "| train", fmt(simulate(data, v, t0, split)), "| test", fmt(simulate(data, v, split, t1)));
+  const f = (r: ReturnType<typeof simulate>) => `${r.ret.toFixed(1).padStart(5)}/${r.maxDd.toFixed(1).padStart(4)}`;
+  console.log(`window ${new Date(t0).toISOString().slice(0, 10)} .. ${new Date(t1).toISOString().slice(0, 10)}; cells = return%/maxDD% (thirds T1 T2 T3, then ALL, then trades/win%/stop%)`);
+  for (const slip of [0, 2]) {
+    console.log(`\n--- slippage ${slip} bps per fill ---`);
+    for (const v of variants) {
+      const segs = [0, 1, 2].map((k) => f(simulate(data, v, cuts[k], cuts[k + 1], slip)));
+      const all_ = simulate(data, v, t0, t1, slip);
+      console.log(v.name.padEnd(28), segs.join(" | "), "| ALL", f(all_), `| n ${all_.trades} win ${all_.winRate.toFixed(0)}% stop ${all_.stopShare.toFixed(0)}%`);
+    }
   }
 }
 
