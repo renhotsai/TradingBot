@@ -34,7 +34,7 @@ export function computeAtr(
  * `riskPerTrade` (1%) of account equity. Quiet instruments therefore get more
  * size, volatile ones less. Equities round down to whole shares (required for
  * shorts); crypto allows fractional quantities. The result is additionally
- * capped by available buying power so orders aren't rejected.
+ * capped by buying power and by RISK.maxLeverage so orders aren't rejected.
  */
 export function positionSize(args: {
   equity: number;
@@ -42,12 +42,14 @@ export function positionSize(args: {
   atr: number;
   price: number;
   isCrypto: boolean;
+  /** Market value of positions already open (counts toward RISK.maxLeverage). */
+  openNotional?: number;
 }): number {
-  const { equity, buyingPower, atr, price, isCrypto } = args;
+  const { equity, buyingPower, atr, price, isCrypto, openNotional = 0 } = args;
   if (atr <= 0 || price <= 0 || equity <= 0) return 0;
 
   let qty = (equity * RISK.riskPerTrade) / atr;
-  const maxAffordable = buyingPower / price;
+  const maxAffordable = Math.min(buyingPower, equity * RISK.maxLeverage - openNotional) / price;
   qty = Math.min(qty, maxAffordable);
 
   qty = isCrypto

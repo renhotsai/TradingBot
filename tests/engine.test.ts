@@ -9,6 +9,8 @@ const now = new Date("2026-07-20T18:00:00Z");
 
 function meanRevCloses(finalClose: number): number[] {
   return [
+    // History far enough back (and low enough) that the 130-bar trend filter allows a long at 97.5.
+    ...Array.from({ length: 110 }, () => 90),
     ...Array.from({ length: 19 }, (_, i) => (i % 2 === 0 ? 101 : 99)),
     finalClose,
   ];
@@ -89,6 +91,20 @@ describe("TradingEngine.runTick", () => {
     await engine.runTick(now);
     expect(broker.orders).toHaveLength(1);
     expect(store.trades).toHaveLength(0);
+  });
+
+  it("skips a new mean-reversion entry for the cooldown after a hard stop on that symbol", async () => {
+    await store.insertTrade({
+      closedAt: new Date(now.getTime() - 60 * 60_000).toISOString(), symbol: "SPY", strategy: "mean_reversion",
+      direction: "long", qty: 10, entryPrice: 100, exitPrice: 99, pnl: -10, exitReason: "hard_stop",
+      entryTime: new Date(now.getTime() - 90 * 60_000).toISOString(), entryOrderId: null, exitOrderId: null,
+    });
+    broker.bars.set("SPY", makeCandles({ closes: meanRevCloses(97.5), timeframeMinutes: 15, now }));
+    broker.prices.set("SPY", 97.4);
+
+    const report = await engine.runTick(now);
+    expect(report.actions.join()).toContain("cooldown");
+    expect(broker.orders).toEqual([]);
   });
 
   it("closes a position when the hard stop is breached and logs the trade", async () => {

@@ -181,6 +181,16 @@ export class DbStore implements Store {
     });
   }
 
+  async getLastHardStopTime(symbol: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ closedAt: schema.trades.closedAt })
+      .from(schema.trades)
+      .where(and(eq(schema.trades.symbol, symbol), eq(schema.trades.exitReason, "hard_stop")))
+      .orderBy(desc(schema.trades.closedAt))
+      .limit(1);
+    return row?.closedAt.toISOString() ?? null;
+  }
+
   /** #48: trades recorded before order ids existed, optionally limited to `ids`. */
   async getLegacyTrades(ids?: number[]): Promise<LegacyTrade[]> {
     const rows = await this.db

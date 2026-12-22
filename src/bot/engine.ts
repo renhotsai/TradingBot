@@ -570,7 +570,17 @@ export class TradingEngine {
       return;
     }
 
-    await this.openPosition(instrument, decision, candles, account, now, report, inFlight);
+    await this.openPosition(instrument, decision, candles, account, allPositions, now, report, inFlight);
+  }
+
+  /** Market value of open positions plus opens still awaiting fill (not yet in the positions table). */
+  private async openNotional(positions: Position[]): Promise<number> {
+    let total = positions.reduce((sum, p) => sum + p.qty * (p.lastPrice ?? p.entryPrice), 0);
+    for (const po of await this.store.getPendingOrders()) {
+      const inst = INSTRUMENTS.find((i) => i.symbol === po.symbol);
+      if (po.purpose === "open" && inst) total += po.qty * (await this.broker.getLatestPrice(inst));
+    }
+    return total;
   }
 
   private async openPosition(
@@ -578,6 +588,7 @@ export class TradingEngine {
     direction: Direction,
     candles: Candle[],
     account: { equity: number; buyingPower: number },
+    allPositions: Position[],
     now: Date,
     report: TickReport,
     inFlight: Set<string>,
@@ -599,6 +610,16 @@ export class TradingEngine {
       return;
     }
 
+    // Stop-out cooldown: right after a hard stop the same signal usually
+    // fires again and gets stopped again (Dec 2026: 21 of 27 trades).
+    if (instrument.strategy === "mean_reversion") {
+      const stoppedAt = await this.store.getLastHardStopTime(instrument.symbol);
+      if (stoppedAt && now.getTime() - new Date(stoppedAt).getTime() < RISK.stopCooldownMinutes * 60_000) {
+        report.actions.push(`${instrument.symbol}: in cooldown after hard stop, skipping entry`);
+        return;
+      }
+    }
+
     const atr = computeAtr(candles, RISK.atrPeriod);
     if (atr === null || atr <= 0) {
       report.errors.push(`${instrument.symbol}: not enough data for ATR`);
@@ -612,6 +633,7 @@ export class TradingEngine {
       atr,
       price: referencePrice,
       isCrypto: instrument.assetClass === "crypto",
+      openNotional: await this.openNotional(allPositions),
     });
     if (qty <= 0) {
       report.actions.push(`${instrument.symbol}: sized to 0, skipping entry`);
