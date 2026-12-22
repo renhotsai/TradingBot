@@ -1,5 +1,5 @@
 import type { InstrumentConfig } from "@/config";
-import type { AccountInfo, Broker, BrokerPosition, OrderResult, OrderStatus } from "@/bot/broker";
+import type { AccountInfo, Broker, BrokerPosition, ClosedOrder, OrderResult, OrderStatus } from "@/bot/broker";
 import type { Candle } from "@/bot/strategies/types";
 import type { BotState, Fill, PendingOrder, Position, Store, TradeRecord } from "@/bot/store";
 
@@ -113,6 +113,10 @@ export class FakeBroker implements Broker {
 
   async getFills(after: string): Promise<Fill[]> {
     return this.fills.filter((f) => f.transactionTime > after);
+  }
+
+  async getClosedOrders(): Promise<ClosedOrder[]> {
+    return [];
   }
 
   async getOpenPosition(symbol: string): Promise<BrokerPosition | null> {
