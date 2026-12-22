@@ -12,10 +12,17 @@ export function stdDev(values: number[]): number {
   return Math.sqrt(variance);
 }
 
+/** SMA of the last `bars` closes, or null when there is not enough history (filter off). */
+function trendSma(candles: Candle[], bars: number): number | null {
+  return candles.length < bars ? null : sma(candles.slice(-bars).map((c) => c.close));
+}
+
 /**
  * Mean reversion on 15-minute candles (SPY z=1.5, QQQ z=1.8).
  * Long when price sits more than `zThreshold` standard deviations below the
  * 20-period SMA, short when above; exit once price returns to the SMA.
+ * With `trendBars` set, entries only go with the longer trend (pullbacks, not
+ * knife-catching: Dec 16-18 shorts into a rally lost ~$7k).
  */
 export function meanReversionSignal(
   candles: Candle[],
@@ -38,7 +45,8 @@ export function meanReversionSignal(
 
   if (sd === 0) return "none";
   const z = (close - mean) / sd;
-  if (z <= -params.zThreshold) return "long";
-  if (z >= params.zThreshold) return "short";
+  const trend = params.trendBars ? trendSma(candles, params.trendBars) : null;
+  if (z <= -params.zThreshold) return trend === null || close >= trend ? "long" : "none";
+  if (z >= params.zThreshold) return trend === null || close <= trend ? "short" : "none";
   return "none";
 }

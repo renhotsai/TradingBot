@@ -24,6 +24,28 @@ function zScore(closes: number[]): number {
   return (window[window.length - 1] - sma(window)) / stdDev(window);
 }
 
+describe("mean reversion trend filter", () => {
+  const params = { ...SPY_PARAMS, trendBars: 40 };
+  /** 20 flat-ish bars at `base`, then the 19 + final of meanRevCandles, so the 40-bar SMA is about `base`/100 mixed. */
+  const withHistory = (base: number, finalClose: number) =>
+    makeCandles({
+      closes: [...Array.from({ length: 21 }, () => base), ...meanRevCandles(finalClose).closes],
+      timeframeMinutes: 15,
+      now,
+    });
+
+  it("skips a long below the trend SMA and a short above it", () => {
+    expect(meanReversionSignal(withHistory(110, 97.5), null, params)).toBe("none");
+    expect(meanReversionSignal(withHistory(90, 102.5), null, params)).toBe("none");
+  });
+
+  it("still enters with the trend, and when there is too little history", () => {
+    expect(meanReversionSignal(withHistory(90, 97.5), null, params)).toBe("long");
+    expect(meanReversionSignal(withHistory(110, 102.5), null, params)).toBe("short");
+    expect(meanReversionSignal(meanRevCandles(97.5).candles, null, params)).toBe("long");
+  });
+});
+
 describe("mean reversion", () => {
   it("goes long when z-score is below -1.5 (SPY)", () => {
     const { closes, candles } = meanRevCandles(97.5);

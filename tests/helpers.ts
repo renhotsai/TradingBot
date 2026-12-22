@@ -261,6 +261,13 @@ export class MemoryStore implements Store {
     this.trades.push({ ...trade });
   }
 
+  async getLastHardStopTime(symbol: string): Promise<string | null> {
+    const times = this.trades
+      .filter((t) => t.symbol === symbol && t.exitReason === "hard_stop")
+      .map((t) => t.closedAt);
+    return times.length ? times.sort().at(-1)! : null;
+  }
+
   async insertEquitySnapshot(time: string, equity: number): Promise<void> {
     this.equitySnapshots.push({ time, equity });
   }

@@ -88,6 +88,11 @@ describe("position sizing", () => {
     expect(qty).toBe(100); // 10k BP / $100 price, well below the 200 risk-based qty
   });
 
+  it("caps total notional at RISK.maxLeverage x equity, counting open positions", () => {
+    // risk size would be 1000/0.1 = 10,000 sh ($1M); 1x cap leaves $100k - $40k = 600 sh
+    expect(positionSize({ ...base, atr: 0.1, openNotional: 40_000 })).toBe(600);
+  });
+
   it("returns 0 when the risk-based size rounds below one share", () => {
     expect(positionSize({ equity: 1000, buyingPower: 1000, atr: 20, price: 600, isCrypto: false })).toBe(0);
   });

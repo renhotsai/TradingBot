@@ -7,6 +7,8 @@ export type StrategyName =
 export interface MeanReversionParams {
   period: number;
   zThreshold: number;
+  /** Only enter with the trend: longs above, shorts below the SMA of this many bars. */
+  trendBars?: number;
 }
 
 export interface MomentumBreakoutParams {
@@ -41,18 +43,18 @@ export const INSTRUMENTS: InstrumentConfig[] = [
     assetClass: "equity",
     strategy: "mean_reversion",
     timeframeMinutes: 15,
-    barsToFetch: 120,
+    barsToFetch: 200,
     canShort: true,
-    meanReversion: { period: 20, zThreshold: 1.5 },
+    meanReversion: { period: 20, zThreshold: 1.5, trendBars: 130 },
   },
   {
     symbol: "QQQ",
     assetClass: "equity",
     strategy: "mean_reversion",
     timeframeMinutes: 15,
-    barsToFetch: 120,
+    barsToFetch: 200,
     canShort: true,
-    meanReversion: { period: 20, zThreshold: 1.8 },
+    meanReversion: { period: 20, zThreshold: 1.8, trendBars: 130 },
   },
   {
     symbol: "BTC/USD",
@@ -100,6 +102,14 @@ export const RISK = {
    * closed regardless of this threshold — it only gates new entries.
    */
   equityTradingMinEquity: 25000,
+  /**
+   * Total open notional may not exceed this multiple of equity. Without it the
+   * 1-ATR sizing on 15-minute bars (ATR ~0.3% of price) piled up to ~4x
+   * leverage; backtest drawdown fell from 55% to 22% with a 1x cap.
+   */
+  maxLeverage: 1,
+  /** After a mean-reversion hard stop, skip new entries on that symbol for this long (8 x 15m bars). */
+  stopCooldownMinutes: 120,
 };
 
 export function instrumentBySymbol(symbol: string): InstrumentConfig | undefined {
