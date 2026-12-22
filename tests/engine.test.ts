@@ -741,10 +741,12 @@ describe("daily 12-month momentum (live config)", () => {
 
     // A day later the latest close is below the close 252 bars earlier.
     const later = new Date(now.getTime() + 3 * day * 60_000);
-    broker.bars.set("SPY", makeCandles({ closes: closes(90), timeframeMinutes: day, now: later }));
-    broker.prices.set("SPY", 90);
+    // Price stays above the hard stop, so only the signal can close it.
+    broker.bars.set("SPY", makeCandles({ closes: closes(99), timeframeMinutes: day, now: later }));
+    broker.prices.set("SPY", 108);
     await engine.runTick(later);
     expect(store.positions.has("SPY")).toBe(false);
+    expect(store.trades.at(-1)?.exitReason).toBe("signal");
   });
 });
 

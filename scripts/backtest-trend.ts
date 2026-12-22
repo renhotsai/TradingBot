@@ -10,6 +10,7 @@
  * same as backtest.ts. Free SIP history starts 2016; Alpaca crypto history starts 2021.
  * Signal is read at the close of day t-1 and earns day t's return; slippage is charged on
  * every position change; cash earns 0%; portfolios are equal weight.
+ * BTC is sampled on stock trading days, so 252 samples is about 12 calendar months (live uses 365 daily bars).
  * shortcut: single ~10 year bull-market path, close-price fills, no fees or tax, no
  * out-of-sample split. Good for comparing rules, not for predicting returns.
  */

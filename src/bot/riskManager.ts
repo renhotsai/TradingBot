@@ -94,7 +94,7 @@ export function updateTrailingStop(
 }
 
 /**
- * The hard stop (1 ATR = 1% equity) always applies; the trailing stop applies
+ * The hard stop always applies (1 ATR = 1% equity for the short-term strategies, 6 ATR for daily momentum); the trailing stop applies
  * when the strategy defines one. Whichever is tighter triggers first.
  */
 export function checkStops(

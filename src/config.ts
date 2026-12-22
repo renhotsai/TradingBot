@@ -25,7 +25,7 @@ export interface TrendFollowingParams {
 }
 
 export interface Momentum12mParams {
-  /** Long while the last close is above the close this many bars earlier, otherwise flat. */
+  /** Long while the last close is above the close this many bars earlier, otherwise flat (252 = 12 months of trading days; crypto trades daily, so 365). */
   lookbackBars: number;
   /** Position size as a fraction of equity (equal weight across the instruments using this strategy). */
   targetWeight: number;
@@ -72,9 +72,9 @@ export const INSTRUMENTS: InstrumentConfig[] = [
     assetClass: "crypto",
     strategy: "momentum_12m",
     timeframeMinutes: 1440,
-    barsToFetch: 300,
+    barsToFetch: 400,
     canShort: false,
-    momentum12m: { lookbackBars: 252, targetWeight: 0.25, stopAtrMult: 6 },
+    momentum12m: { lookbackBars: 365, targetWeight: 0.25, stopAtrMult: 6 },
   },
   {
     symbol: "GLD",
@@ -85,15 +85,6 @@ export const INSTRUMENTS: InstrumentConfig[] = [
     canShort: false,
     momentum12m: { lookbackBars: 252, targetWeight: 0.25, stopAtrMult: 6 },
   },
-  {
-    symbol: "USO",
-    assetClass: "equity",
-    strategy: "trend_following",
-    timeframeMinutes: 240,
-    barsToFetch: 500,
-    canShort: true,
-    trendFollowing: { emaFast: 50, emaSlow: 200, trailAtrMult: 3 },
-  },
 ];
 
 export const RISK = {
@@ -101,7 +92,7 @@ export const RISK = {
   /** A 1-ATR adverse move costs exactly this fraction of account equity. */
   riskPerTrade: 0.01,
   /**
-   * Equity instruments (SPY/QQQ/GLD/USO) only *open new* positions when the
+   * Equity instruments (SPY/QQQ/GLD) only *open new* positions when the
    * account is at least this large; below it the bot trades crypto only.
    *
    * Rationale: a sub-$25k US margin account is a Pattern Day Trader — capped
@@ -121,6 +112,8 @@ export const RISK = {
   maxLeverage: 1,
   /** After a mean-reversion hard stop, skip new entries on that symbol for this long (8 x 15m bars). */
   stopCooldownMinutes: 120,
+  /** After a momentum_12m hard stop the signal still reads long on the next bar; wait this long (5 days) before re-entering. */
+  momentumStopCooldownMinutes: 5 * 1440,
 };
 
 export function instrumentBySymbol(symbol: string): InstrumentConfig | undefined {

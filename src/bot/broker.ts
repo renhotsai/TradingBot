@@ -179,7 +179,7 @@ export class AlpacaBroker implements Broker {
       const url =
         `${DATA_URL}/v2/stocks/${encodeURIComponent(instrument.symbol)}/bars` +
         `?timeframe=${tf}&start=${encodeURIComponent(start)}&limit=${limit}` +
-        `&adjustment=raw&feed=${this.stockFeed}&sort=desc`;
+        `&adjustment=${instrument.strategy === "momentum_12m" ? "all" : "raw"}&feed=${this.stockFeed}&sort=desc`;
       const data = await this.request<{ bars: RawBar[] | null }>(url);
       raw = data.bars ?? [];
     }

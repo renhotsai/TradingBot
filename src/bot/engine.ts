@@ -56,6 +56,11 @@ function decide(
   }
 }
 
+/** Last-processed-bar key; daily momentum has its own so a strategy swap never inherits intraday bar times. */
+function barKey(instrument: InstrumentConfig): string {
+  return instrument.strategy === "momentum_12m" ? `${instrument.symbol}:1d` : instrument.symbol;
+}
+
 /** Hard stop distance in ATRs: 1 for the short-term strategies, wider for daily momentum. */
 function stopAtrMult(symbol: string): number {
   return INSTRUMENTS.find((i) => i.symbol === symbol)?.momentum12m?.stopAtrMult ?? 1;
@@ -201,7 +206,7 @@ export class TradingEngine {
       try {
         if (instrument.assetClass === "equity" && !marketOpen) continue;
 
-        const lastProcessed = state.lastBars[instrument.symbol];
+        const lastProcessed = state.lastBars[barKey(instrument)];
         if (lastProcessed) {
           const elapsed = now.getTime() - new Date(lastProcessed).getTime();
           // No new bar can be complete until a full period after the last one.
@@ -232,7 +237,7 @@ export class TradingEngine {
           report,
           blockedSymbols,
         );
-        state.lastBars[instrument.symbol] = latest.time;
+        state.lastBars[barKey(instrument)] = latest.time;
       } catch (e) {
         report.errors.push(`signal ${instrument.symbol}: ${message(e)}`);
       }
@@ -620,9 +625,11 @@ export class TradingEngine {
 
     // Stop-out cooldown: right after a hard stop the same signal usually
     // fires again and gets stopped again (Dec 2026: 21 of 27 trades).
-    if (instrument.strategy === "mean_reversion") {
+    if (instrument.strategy === "mean_reversion" || instrument.strategy === "momentum_12m") {
+      const cooldownMinutes =
+        instrument.strategy === "momentum_12m" ? RISK.momentumStopCooldownMinutes : RISK.stopCooldownMinutes;
       const stoppedAt = await this.store.getLastHardStopTime(instrument.symbol);
-      if (stoppedAt && now.getTime() - new Date(stoppedAt).getTime() < RISK.stopCooldownMinutes * 60_000) {
+      if (stoppedAt && now.getTime() - new Date(stoppedAt).getTime() < cooldownMinutes * 60_000) {
         report.actions.push(`${instrument.symbol}: in cooldown after hard stop, skipping entry`);
         return;
       }
