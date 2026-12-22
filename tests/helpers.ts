@@ -1,4 +1,4 @@
-import type { InstrumentConfig } from "@/config";
+import type { InstrumentConfig, StrategyName } from "@/config";
 import type { AccountInfo, Broker, BrokerPosition, ClosedOrder, OrderResult, OrderStatus } from "@/bot/broker";
 import type { Candle } from "@/bot/strategies/types";
 import type { BotState, Fill, PendingOrder, Position, Store, TradeRecord } from "@/bot/store";
@@ -272,9 +272,9 @@ export class MemoryStore implements Store {
     this.trades.push({ ...trade });
   }
 
-  async getLastHardStopTime(symbol: string): Promise<string | null> {
+  async getLastHardStopTime(symbol: string, strategy: StrategyName): Promise<string | null> {
     const times = this.trades
-      .filter((t) => t.symbol === symbol && t.exitReason === "hard_stop")
+      .filter((t) => t.symbol === symbol && t.strategy === strategy && t.exitReason === "hard_stop")
       .map((t) => t.closedAt);
     return times.length ? times.sort().at(-1)! : null;
   }

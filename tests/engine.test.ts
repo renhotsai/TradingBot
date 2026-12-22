@@ -725,6 +725,25 @@ describe("daily 12-month momentum (live config)", () => {
   const day = 1440;
   const closes = (last: number) => [100, ...Array.from({ length: 260 }, () => 100), last];
 
+  const stopTrade = (strategy: "mean_reversion" | "momentum_12m") => ({
+    closedAt: new Date(now.getTime() - 60 * 60_000).toISOString(), symbol: "SPY", strategy,
+    direction: "long" as const, qty: 10, entryPrice: 100, exitPrice: 99, pnl: -10, exitReason: "hard_stop" as const,
+    entryTime: new Date(now.getTime() - 90 * 60_000).toISOString(), entryOrderId: null, exitOrderId: null,
+  });
+
+  it("ignores hard stops from the retired strategy but honors its own 5-day cooldown", async () => {
+    for (const [strategy, enters] of [["mean_reversion", true], ["momentum_12m", false]] as const) {
+      const broker = new FakeBroker();
+      const store = new MemoryStore();
+      await store.insertTrade(stopTrade(strategy));
+      broker.bars.set("SPY", makeCandles({ closes: closes(110), timeframeMinutes: day, now }));
+      broker.prices.set("SPY", 110);
+      const report = await new TradingEngine(broker, store).runTick(now);
+      expect(store.positions.has("SPY")).toBe(enters);
+      if (!enters) expect(report.actions.join()).toContain("cooldown");
+    }
+  });
+
   it("buys SPY at 25% of equity with a 6-ATR hard stop, and exits when the signal turns", async () => {
     const broker = new FakeBroker();
     const store = new MemoryStore();

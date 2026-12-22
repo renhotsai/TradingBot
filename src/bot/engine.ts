@@ -628,7 +628,7 @@ export class TradingEngine {
     if (instrument.strategy === "mean_reversion" || instrument.strategy === "momentum_12m") {
       const cooldownMinutes =
         instrument.strategy === "momentum_12m" ? RISK.momentumStopCooldownMinutes : RISK.stopCooldownMinutes;
-      const stoppedAt = await this.store.getLastHardStopTime(instrument.symbol);
+      const stoppedAt = await this.store.getLastHardStopTime(instrument.symbol, instrument.strategy);
       if (stoppedAt && now.getTime() - new Date(stoppedAt).getTime() < cooldownMinutes * 60_000) {
         report.actions.push(`${instrument.symbol}: in cooldown after hard stop, skipping entry`);
         return;
