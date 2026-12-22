@@ -44,11 +44,13 @@ export function positionSize(args: {
   isCrypto: boolean;
   /** Market value of positions already open (counts toward RISK.maxLeverage). */
   openNotional?: number;
+  /** Fixed fraction of equity instead of ATR risk sizing. */
+  targetWeight?: number;
 }): number {
-  const { equity, buyingPower, atr, price, isCrypto, openNotional = 0 } = args;
+  const { equity, buyingPower, atr, price, isCrypto, openNotional = 0, targetWeight } = args;
   if (atr <= 0 || price <= 0 || equity <= 0) return 0;
 
-  let qty = (equity * RISK.riskPerTrade) / atr;
+  let qty = targetWeight ? (equity * targetWeight) / price : (equity * RISK.riskPerTrade) / atr;
   const maxAffordable = Math.min(buyingPower, equity * RISK.maxLeverage - openNotional) / price;
   qty = Math.min(qty, maxAffordable);
 
@@ -92,7 +94,7 @@ export function updateTrailingStop(
 }
 
 /**
- * The hard stop (1 ATR = 1% equity) always applies; the trailing stop applies
+ * The hard stop always applies (1 ATR = 1% equity for the short-term strategies, 6 ATR for daily momentum); the trailing stop applies
  * when the strategy defines one. Whichever is tighter triggers first.
  */
 export function checkStops(

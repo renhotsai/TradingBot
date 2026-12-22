@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { meanReversionSignal, sma, stdDev } from "@/bot/strategies/meanReversion";
 import { momentumBreakoutSignal } from "@/bot/strategies/momentumBreakout";
+import { momentum12mSignal } from "@/bot/strategies/momentum12m";
 import { emaSeries, trendFollowingSignal } from "@/bot/strategies/trendFollowing";
 import { makeCandles } from "./helpers";
 
@@ -214,5 +215,22 @@ describe("trend following", () => {
       now,
     });
     expect(trendFollowingSignal(candles, null, TREND_PARAMS)).toBe("none");
+  });
+});
+
+describe("momentum12mSignal", () => {
+  const params = { lookbackBars: 252, targetWeight: 0.25, stopAtrMult: 6 };
+  const bars = (past: number, last: number, n = 253) =>
+    makeCandles({ closes: [past, ...Array.from({ length: n - 2 }, () => 100), last], timeframeMinutes: 1440, now });
+
+  it("is long when the last close is above the close 252 bars earlier", () => {
+    expect(momentum12mSignal(bars(100, 101), params)).toBe("long");
+  });
+  it("exits (never shorts) when it is at or below", () => {
+    expect(momentum12mSignal(bars(100, 99), params)).toBe("exit");
+    expect(momentum12mSignal(bars(100, 100), params)).toBe("exit");
+  });
+  it("does nothing without enough history", () => {
+    expect(momentum12mSignal(bars(100, 101, 252), params)).toBe("none");
   });
 });

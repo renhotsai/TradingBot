@@ -41,6 +41,8 @@ export function strategyLabel(s: string): string {
       return "Momentum Breakout";
     case "trend_following":
       return "Trend Following";
+    case "momentum_12m":
+      return "12-Month Momentum";
     default:
       return s;
   }

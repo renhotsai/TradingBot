@@ -22,6 +22,7 @@ import {
 } from "./riskManager";
 import { meanReversionSignal } from "./strategies/meanReversion";
 import { momentumBreakoutSignal } from "./strategies/momentumBreakout";
+import { momentum12mSignal } from "./strategies/momentum12m";
 import { trendFollowingSignal } from "./strategies/trendFollowing";
 import type {
   Candle,
@@ -50,7 +51,19 @@ function decide(
       return momentumBreakoutSignal(candles, position, instrument.momentumBreakout!);
     case "trend_following":
       return trendFollowingSignal(candles, position, instrument.trendFollowing!);
+    case "momentum_12m":
+      return momentum12mSignal(candles, instrument.momentum12m!);
   }
+}
+
+/** Last-processed-bar key; daily momentum has its own so a strategy swap never inherits intraday bar times. */
+function barKey(instrument: InstrumentConfig): string {
+  return instrument.strategy === "momentum_12m" ? `${instrument.symbol}:1d` : instrument.symbol;
+}
+
+/** Hard stop distance in ATRs: 1 for the short-term strategies, wider for daily momentum. */
+function stopAtrMult(symbol: string): number {
+  return INSTRUMENTS.find((i) => i.symbol === symbol)?.momentum12m?.stopAtrMult ?? 1;
 }
 
 function trailAtrMult(instrument: InstrumentConfig): number | null {
@@ -193,7 +206,7 @@ export class TradingEngine {
       try {
         if (instrument.assetClass === "equity" && !marketOpen) continue;
 
-        const lastProcessed = state.lastBars[instrument.symbol];
+        const lastProcessed = state.lastBars[barKey(instrument)];
         if (lastProcessed) {
           const elapsed = now.getTime() - new Date(lastProcessed).getTime();
           // No new bar can be complete until a full period after the last one.
@@ -224,7 +237,7 @@ export class TradingEngine {
           report,
           blockedSymbols,
         );
-        state.lastBars[instrument.symbol] = latest.time;
+        state.lastBars[barKey(instrument)] = latest.time;
       } catch (e) {
         report.errors.push(`signal ${instrument.symbol}: ${message(e)}`);
       }
@@ -424,7 +437,7 @@ export class TradingEngine {
           entryPrice: bp.avgEntryPrice,
           entryTime: now.toISOString(),
           atrAtEntry: atr,
-          hardStop: hardStopPrice(bp.avgEntryPrice, bp.side, atr),
+          hardStop: hardStopPrice(bp.avgEntryPrice, bp.side, stopAtrMult(instrument.symbol) * atr),
           watermark: bp.avgEntryPrice,
           trailStop: tMult !== null ? hardStopPrice(bp.avgEntryPrice, bp.side, tMult * atr) : null,
           trailAtrMult: tMult,
@@ -462,7 +475,7 @@ export class TradingEngine {
         entryPrice: fillPrice,
         entryTime: po.createdAt,
         atrAtEntry: atr,
-        hardStop: hardStopPrice(fillPrice, po.direction, atr),
+        hardStop: hardStopPrice(fillPrice, po.direction, stopAtrMult(po.symbol) * atr),
         watermark: fillPrice,
         trailStop:
           po.trailAtrMult !== null
@@ -563,7 +576,7 @@ export class TradingEngine {
       return;
     }
 
-    if (correlationBlocked(instrument.symbol, decision, allPositions)) {
+    if (instrument.strategy !== "momentum_12m" && correlationBlocked(instrument.symbol, decision, allPositions)) {
       report.actions.push(
         `${instrument.symbol}: long blocked by correlation filter (SPY & QQQ already long)`,
       );
@@ -612,9 +625,11 @@ export class TradingEngine {
 
     // Stop-out cooldown: right after a hard stop the same signal usually
     // fires again and gets stopped again (Dec 2026: 21 of 27 trades).
-    if (instrument.strategy === "mean_reversion") {
+    if (instrument.strategy === "mean_reversion" || instrument.strategy === "momentum_12m") {
+      const cooldownMinutes =
+        instrument.strategy === "momentum_12m" ? RISK.momentumStopCooldownMinutes : RISK.stopCooldownMinutes;
       const stoppedAt = await this.store.getLastHardStopTime(instrument.symbol);
-      if (stoppedAt && now.getTime() - new Date(stoppedAt).getTime() < RISK.stopCooldownMinutes * 60_000) {
+      if (stoppedAt && now.getTime() - new Date(stoppedAt).getTime() < cooldownMinutes * 60_000) {
         report.actions.push(`${instrument.symbol}: in cooldown after hard stop, skipping entry`);
         return;
       }
@@ -634,6 +649,7 @@ export class TradingEngine {
       price: referencePrice,
       isCrypto: instrument.assetClass === "crypto",
       openNotional: await this.openNotional(allPositions),
+      targetWeight: instrument.momentum12m?.targetWeight,
     });
     if (qty <= 0) {
       report.actions.push(`${instrument.symbol}: sized to 0, skipping entry`);

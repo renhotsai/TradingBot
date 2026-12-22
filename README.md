@@ -134,19 +134,22 @@ changes under `scheduler/` deploys the Worker automatically.
 
 | Instrument | Strategy | Timeframe | Rules |
 |---|---|---|---|
-| SPY | Mean reversion | 15 min | 20-period SMA ± std-dev; enter beyond ±1.5σ, exit at the SMA |
-| QQQ | Mean reversion | 15 min | Same, with a ±1.8σ threshold |
-| BTC/USD | Momentum breakout | 1 hour | 20-period high/low breakout with ≥1.5× avg volume; 2×ATR trailing stop |
-| GLD | Trend following | 4 hour | 50/200 EMA cross; 3×ATR trailing stop |
-| USO | Trend following | 4 hour | 50/200 EMA cross; 3×ATR trailing stop |
+| SPY, QQQ, GLD, BTC/USD | 12-month momentum | daily | Long (25% of equity each) while the last close is above the close 252 bars earlier, otherwise flat; never short; 6×ATR disaster stop |
 
-**Risk management (all strategies)**
+The 15-minute mean reversion that used to run on SPY/QQQ (and the BTC
+breakout, GLD and USO EMA cross) were replaced after backtests showed no edge once
+slippage was counted (`scripts/backtest.ts`) and daily trend rules roughly
+halved drawdown versus buy and hold (`scripts/backtest-trend.ts`). The old
+strategy code stays in the repo and is still covered by tests.
 
-- **ATR-based sizing:** position size = (equity × 1%) / ATR(14), so a 1-ATR
-  adverse move costs 1% of equity.
-- **Hard stop** 1 ATR from entry, checked every tick; **trailing stops**
-  (2×ATR breakout, 3×ATR trend) only ever tighten.
-- **Correlation filter:** no new BTC/USD longs while SPY and QQQ are both long.
+**Risk management**
+
+- **Sizing:** the retired short-term strategies sized by ATR (equity × 1% /
+  ATR(14)); daily momentum uses a fixed 25% of equity per instrument, so a
+  6-ATR stop can cost several percent of equity.
+- **Hard stop** checked every tick: 6 ATR from entry for daily momentum (the
+  retired strategies used 1 ATR plus trailing stops); after a stop the symbol
+  waits 5 days before re-entering.
 - **Market hours:** equities trade only while the market is open; BTC/USD
   trades 24/7. Alpaca spot crypto can't be shorted, so BTC short signals only
   flatten the long.
