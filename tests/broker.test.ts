@@ -77,3 +77,21 @@ describe("getOrderByClientOrderId / cancelOrder (#46)", () => {
     await expect(b.cancelOrder("o")).resolves.toBeUndefined();
   });
 });
+
+describe("getFillActivities (#47)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("maps activities and pages until a short page", async () => {
+    const act = (id: string) => ({ id, order_id: "o", symbol: "SPY", side: "buy", qty: "2", price: "3.5", transaction_time: "2026-12-01T00:00:00Z" });
+    const urls: string[] = [];
+    const pages = [Array.from({ length: 100 }, (_, i) => act(`a${i}`)), [act("last")]];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      return new Response(JSON.stringify(pages.shift()), { status: 200 });
+    });
+    const fills = await new AlpacaBroker({ keyId: "k", secretKey: "s", baseUrl: "https://x" }).getFillActivities("2026-11-30T00:00:00Z");
+    expect(fills).toHaveLength(101);
+    expect(fills[100]).toEqual({ activityId: "last", orderId: "o", symbol: "SPY", side: "buy", qty: 2, price: 3.5, time: "2026-12-01T00:00:00Z" });
+    expect(urls[1]).toContain("page_token=a99");
+  });
+});
