@@ -230,6 +230,8 @@ export class TradingEngine {
       }
     }
 
+    await this.syncFills(now, report);
+
     // ---- Phase 3: accounting + heartbeat ----
     try {
       const lastSnapshot = await this.store.getLatestEquitySnapshotTime();
@@ -245,6 +247,37 @@ export class TradingEngine {
     state.lastError = report.errors.length ? report.errors.join(" | ") : null;
     await this.store.saveBotState(state);
     return report;
+  }
+
+  /**
+   * #47: pulls Alpaca's fills into the fills table, then flags every fill
+   * (once) whose order no trade, open position or pending order knows about.
+   * Fetch overlaps the newest stored fill so late or same-timestamp fills are
+   * not lost; the check waits a short grace so an order reconcile is still
+   * attaching its id is not flagged, and re-runs next tick if it fails.
+   * First run starts a few minutes back so history before order ids were
+   * recorded is not flagged (#48 backfills that).
+   */
+  private async syncFills(now: Date, report: TickReport): Promise<void> {
+    try {
+      const latest = await this.store.getLatestFillTime();
+      const after = latest
+        ? new Date(new Date(latest).getTime() - 2 * 60_000).toISOString()
+        : new Date(now.getTime() - 5 * 60_000).toISOString();
+      await this.store.insertFills(await this.broker.getFills(after));
+    } catch (e) {
+      report.errors.push(`fill-sync: ${message(e)}`);
+    }
+    try {
+      const due = await this.store.getUncheckedFills(new Date(now.getTime() - 2 * 60_000).toISOString());
+      const orphans = new Set(await this.store.untrackedOrderIds([...new Set(due.map((f) => f.orderId))]));
+      for (const f of due.filter((x) => orphans.has(x.orderId))) {
+        report.errors.push(`FILL without a trade: order ${f.orderId} ${f.side} ${f.qty} ${f.symbol} @ ${f.price} (${f.transactionTime})`);
+      }
+      await this.store.markFillsChecked(due.map((f) => f.id), now.toISOString());
+    } catch (e) {
+      report.errors.push(`fill-check: ${message(e)}`);
+    }
   }
 
   /**
@@ -286,6 +319,7 @@ export class TradingEngine {
         }
         if (!po.brokerOrderId) {
           await this.store.attachBrokerOrderId(po.id, status.orderId);
+          po.brokerOrderId = status.orderId;
         }
 
         if (stale && !FINAL_STATUSES.includes(status.status) && status.status !== "pending_cancel") {
@@ -395,6 +429,7 @@ export class TradingEngine {
           trailStop: tMult !== null ? hardStopPrice(bp.avgEntryPrice, bp.side, tMult * atr) : null,
           trailAtrMult: tMult,
           lastPrice: bp.avgEntryPrice,
+          entryOrderId: null,
         };
         await this.store.upsertPosition(position);
         report.errors.push(
@@ -435,6 +470,7 @@ export class TradingEngine {
             : null,
         trailAtrMult: po.trailAtrMult,
         lastPrice: fillPrice,
+        entryOrderId: po.brokerOrderId,
       };
       await this.store.upsertPosition(position);
       report.actions.push(
@@ -454,6 +490,8 @@ export class TradingEngine {
         pnl,
         exitReason: po.exitReason!,
         entryTime: po.entryTime!,
+        entryOrderId: po.entryOrderId,
+        exitOrderId: po.brokerOrderId,
       });
       // A close that ended after a partial fill leaves shares open: keep the
       // position (original stops and entry time) with the reduced qty.
@@ -607,6 +645,7 @@ export class TradingEngine {
       entryPrice: null,
       entryTime: null,
       exitReason: null,
+      entryOrderId: null,
       createdAt: now.toISOString(),
     });
 
@@ -618,6 +657,7 @@ export class TradingEngine {
       throw e;
     }
 
+    pending.brokerOrderId = order.orderId;
     if (order.filledAvgPrice !== null) {
       await this.finalizePendingOrder(pending, order.filledAvgPrice, order.filledQty ?? qty, now, report);
     } else {
@@ -734,6 +774,7 @@ export class TradingEngine {
       entryPrice: position.entryPrice,
       entryTime: position.entryTime,
       exitReason: reason,
+      entryOrderId: position.entryOrderId,
       createdAt: now.toISOString(),
     });
 
@@ -745,6 +786,7 @@ export class TradingEngine {
       throw e;
     }
 
+    pending.brokerOrderId = order.orderId;
     if (order.filledAvgPrice !== null) {
       await this.finalizePendingOrder(pending, order.filledAvgPrice, order.filledQty ?? closeQty, now, report);
     } else {

@@ -1,5 +1,6 @@
 import { timeframeString, type InstrumentConfig } from "@/config";
 import type { Candle, Direction } from "./strategies/types";
+import type { Fill } from "./store";
 
 export interface AccountInfo {
   equity: number;
@@ -54,6 +55,8 @@ export interface Broker {
    * right after every fill, rather than trusting its own records alone. */
   getOpenPositions(): Promise<BrokerPosition[]>;
   getOpenPosition(symbol: string): Promise<BrokerPosition | null>;
+  /** Account FILL activities after `after` (ISO time), oldest first (#47). */
+  getFills(after: string): Promise<Fill[]>;
 }
 
 const DATA_URL = "https://data.alpaca.markets";
@@ -291,6 +294,34 @@ export class AlpacaBroker implements Broker {
       qty: Math.abs(parseFloat(p.qty)),
       avgEntryPrice: parseFloat(p.avg_entry_price),
     }));
+  }
+
+  async getFills(after: string): Promise<Fill[]> {
+    type Raw = { id: string; order_id: string; symbol: string; side: string; qty: string; price: string; transaction_time: string };
+    const fills: Fill[] = [];
+    let pageToken = "";
+    // shortcut: 5 pages x 100 fills per tick; a longer backlog catches up over later ticks.
+    for (let page = 0; page < 5; page++) {
+      const url =
+        `${this.baseUrl}/v2/account/activities/FILL?after=${encodeURIComponent(after)}` +
+        `&direction=asc&page_size=100${pageToken ? `&page_token=${encodeURIComponent(pageToken)}` : ""}`;
+      const raw = await this.request<Raw[]>(url);
+      for (const a of raw) {
+        fills.push({
+          id: a.id,
+          orderId: a.order_id,
+          symbol: a.symbol,
+          side: a.side === "sell" || a.side === "sell_short" ? "sell" : "buy",
+          qty: parseFloat(a.qty),
+          price: parseFloat(a.price),
+          transactionTime: a.transaction_time,
+        });
+      }
+      const next = raw[raw.length - 1]?.id;
+      if (raw.length < 100 || next === pageToken) break; // short page, or Alpaca ignored page_token
+      pageToken = next;
+    }
+    return fills;
   }
 
   async getOpenPosition(symbol: string): Promise<BrokerPosition | null> {

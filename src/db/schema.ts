@@ -23,6 +23,8 @@ export const positions = pgTable("positions", {
   trailStop: doublePrecision("trail_stop"),
   trailAtrMult: doublePrecision("trail_atr_mult"),
   lastPrice: doublePrecision("last_price"),
+  /** #47: Alpaca order that opened this position (null for adopted/legacy rows). */
+  entryOrderId: text("entry_order_id"),
 });
 
 export const trades = pgTable("trades", {
@@ -37,6 +39,9 @@ export const trades = pgTable("trades", {
   pnl: doublePrecision("pnl").notNull(),
   exitReason: text("exit_reason").notNull(),
   entryTime: timestamp("entry_time", { withTimezone: true }).notNull(),
+  /** #47: Alpaca order ids of the opening / closing orders (null on legacy rows). */
+  entryOrderId: text("entry_order_id"),
+  exitOrderId: text("exit_order_id"),
 });
 
 export const equitySnapshots = pgTable("equity_snapshots", {
@@ -79,7 +84,22 @@ export const pendingOrders = pgTable("pending_orders", {
   entryPrice: doublePrecision("entry_price"),
   entryTime: timestamp("entry_time", { withTimezone: true }),
   exitReason: text("exit_reason"),
+  /** #47: for "close" orders, the order that opened the position being closed. */
+  entryOrderId: text("entry_order_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+});
+
+/** #47: fills synced from Alpaca account activities; the id is Alpaca's activity id, so syncing is idempotent. */
+export const fills = pgTable("fills", {
+  id: text("id").primaryKey(),
+  orderId: text("order_id").notNull(),
+  symbol: text("symbol").notNull(),
+  side: text("side").notNull(),
+  qty: doublePrecision("qty").notNull(),
+  price: doublePrecision("price").notNull(),
+  transactionTime: timestamp("transaction_time", { withTimezone: true }).notNull(),
+  /** When the orphan check last looked at this fill; null = not checked yet. */
+  checkedAt: timestamp("checked_at", { withTimezone: true }),
 });
 
 export const botState = pgTable("bot_state", {
