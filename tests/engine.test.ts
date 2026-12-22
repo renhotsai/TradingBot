@@ -303,7 +303,7 @@ describe("TradingEngine.runTick", () => {
     await store.createPendingOrder({
       clientOrderId: "lost", brokerOrderId: null, symbol: "SPY", side: "buy", purpose: "open", qty: 10,
       strategy: "mean_reversion", direction: "long", atrAtEntry: 2, trailAtrMult: null,
-      entryPrice: null, entryTime: null, exitReason: null, createdAt: new Date(now.getTime() - 10 * 60_000).toISOString(),
+      entryPrice: null, entryTime: null, exitReason: null, entryOrderId: null, createdAt: new Date(now.getTime() - 10 * 60_000).toISOString(),
     });
     broker.brokerPositions.set("SPY", { symbol: "SPY", side: "long", qty: 10, avgEntryPrice: 97 });
     const report = await engine.runTick(now);
