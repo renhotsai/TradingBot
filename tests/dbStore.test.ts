@@ -136,3 +136,18 @@ describe("DbStore trade correction (#48)", () => {
     expect(rows[0]).toEqual({ qty: 5, exit_order_id: "b" });
   });
 });
+
+describe("DbStore last hard stop", () => {
+  it("looks only at the given strategy's hard stops, newest first", async () => {
+    const { store } = await freshStore();
+    const base = { entryOrderId: null, exitOrderId: null, symbol: "SPY", direction: "long" as const, qty: 1, entryPrice: 1, exitPrice: 0, pnl: -1, entryTime: t0.toISOString() };
+    await store.insertTrade({ ...base, strategy: "mean_reversion", exitReason: "hard_stop", closedAt: "2026-12-22T15:05:00.000Z" });
+    await store.insertTrade({ ...base, strategy: "momentum_12m", exitReason: "signal", closedAt: "2026-12-22T16:00:00.000Z" });
+    expect(await store.getLastHardStopTime("SPY", "momentum_12m")).toBeNull();
+    await store.insertTrade({ ...base, strategy: "momentum_12m", exitReason: "hard_stop", closedAt: "2026-12-20T15:00:00.000Z" });
+    await store.insertTrade({ ...base, strategy: "momentum_12m", exitReason: "hard_stop", closedAt: "2026-12-21T15:00:00.000Z" });
+    expect(await store.getLastHardStopTime("SPY", "momentum_12m")).toBe("2026-12-21T15:00:00.000Z");
+    expect(await store.getLastHardStopTime("SPY", "mean_reversion")).toBe("2026-12-22T15:05:00.000Z");
+    expect(await store.getLastHardStopTime("QQQ", "momentum_12m")).toBeNull();
+  });
+});

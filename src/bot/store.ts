@@ -125,7 +125,7 @@ export interface Store {
   deletePosition(symbol: string): Promise<void>;
   insertTrade(trade: TradeRecord): Promise<void>;
   /** Close time of the newest hard-stop trade on `symbol`, or null. */
-  getLastHardStopTime(symbol: string): Promise<string | null>;
+  getLastHardStopTime(symbol: string, strategy: StrategyName): Promise<string | null>;
   insertEquitySnapshot(time: string, equity: number): Promise<void>;
   /** Time of the most recent equity snapshot, or null if there is none. */
   getLatestEquitySnapshotTime(): Promise<string | null>;
