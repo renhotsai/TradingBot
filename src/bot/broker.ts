@@ -54,6 +54,18 @@ export interface Broker {
   getOpenPosition(symbol: string): Promise<BrokerPosition | null>;
   /** Account FILL activities after `after` (ISO time), oldest first (#47). */
   getFills(after: string): Promise<Fill[]>;
+  /** Finished orders submitted in [after, until), oldest first, with their final fill (#48). */
+  getClosedOrders(after: string, until: string): Promise<ClosedOrder[]>;
+}
+
+export interface ClosedOrder {
+  id: string;
+  symbol: string;
+  side: "buy" | "sell";
+  status: string;
+  filledQty: number;
+  filledAvgPrice: number | null;
+  submittedAt: string;
 }
 
 const DATA_URL = "https://data.alpaca.markets";
@@ -280,6 +292,33 @@ export class AlpacaBroker implements Broker {
       qty: Math.abs(parseFloat(p.qty)),
       avgEntryPrice: parseFloat(p.avg_entry_price),
     }));
+  }
+
+  async getClosedOrders(after: string, until: string): Promise<ClosedOrder[]> {
+    type Raw = { id: string; symbol: string; side: string; status: string; filled_qty: string; filled_avg_price: string | null; submitted_at: string };
+    const out: ClosedOrder[] = [];
+    // Pages by `until` (exclusive, newest first) so same-timestamp orders can't fall between pages.
+    let end = until;
+    for (let page = 0; ; page++) {
+      if (page === 5) throw new Error("getClosedOrders: more than 2500 orders in window, narrow the ids");
+      const raw = await this.request<Raw[]>(
+        `${this.baseUrl}/v2/orders?status=closed&direction=desc&limit=500&after=${encodeURIComponent(after)}&until=${encodeURIComponent(end)}`,
+      );
+      for (const o of raw) {
+        out.push({
+          id: o.id,
+          symbol: o.symbol,
+          side: o.side === "sell" ? "sell" : "buy",
+          status: o.status,
+          filledQty: parseFloat(o.filled_qty ?? "0"),
+          filledAvgPrice: o.filled_avg_price ? parseFloat(o.filled_avg_price) : null,
+          submittedAt: o.submitted_at,
+        });
+      }
+      if (raw.length < 500) break;
+      end = raw[raw.length - 1].submitted_at;
+    }
+    return out.sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
   }
 
   async getFills(after: string): Promise<Fill[]> {

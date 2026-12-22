@@ -10,6 +10,7 @@ import type {
   Store,
   TradeRecord,
 } from "@/bot/store";
+import type { LegacyTrade, TradeCorrection } from "@/bot/correctTrades";
 import type { StrategyName } from "@/config";
 import type { Direction } from "@/bot/strategies/types";
 
@@ -178,6 +179,40 @@ export class DbStore implements Store {
       entryOrderId: t.entryOrderId,
       exitOrderId: t.exitOrderId,
     });
+  }
+
+  /** #48: trades recorded before order ids existed, optionally limited to `ids`. */
+  async getLegacyTrades(ids?: number[]): Promise<LegacyTrade[]> {
+    const rows = await this.db
+      .select()
+      .from(schema.trades)
+      .where(and(isNull(schema.trades.entryOrderId), isNull(schema.trades.exitOrderId), ids ? inArray(schema.trades.id, ids) : undefined));
+    return rows.map((r) => ({
+      id: r.id,
+      symbol: r.symbol,
+      direction: r.direction as Direction,
+      qty: r.qty,
+      entryPrice: r.entryPrice,
+      exitPrice: r.exitPrice,
+      pnl: r.pnl,
+      entryTime: r.entryTime.toISOString(),
+      closedAt: r.closedAt.toISOString(),
+    }));
+  }
+
+  /** #48: only touches a row that is still legacy, so a repeat call changes nothing. */
+  async applyTradeCorrection(c: TradeCorrection): Promise<void> {
+    await this.db
+      .update(schema.trades)
+      .set({
+        qty: c.after.qty,
+        entryPrice: c.after.entryPrice,
+        exitPrice: c.after.exitPrice,
+        pnl: c.after.pnl,
+        entryOrderId: c.entryOrderId,
+        exitOrderId: c.exitOrderId,
+      })
+      .where(and(eq(schema.trades.id, c.id), isNull(schema.trades.entryOrderId), isNull(schema.trades.exitOrderId)));
   }
 
   async insertEquitySnapshot(time: string, equity: number): Promise<void> {

@@ -119,3 +119,20 @@ describe("DbStore fills (#47)", () => {
     expect(await store.untrackedOrderIds(["o1", "o2", "o3", "o9"])).toEqual(["o3"]);
   });
 });
+
+describe("DbStore trade correction (#48)", () => {
+  it("lists only legacy trades and corrects each exactly once", async () => {
+    const { store, client } = await freshStore();
+    const base = { entryOrderId: null, exitOrderId: null, closedAt: t0.toISOString(), symbol: "SPY", strategy: "mean_reversion" as const, direction: "long" as const, qty: 1, entryPrice: 1, exitPrice: 2, pnl: 1, exitReason: "signal" as const, entryTime: t0.toISOString() };
+    await store.insertTrade(base);
+    await store.insertTrade({ ...base, entryOrderId: "e", exitOrderId: "x" });
+    const legacy = await store.getLegacyTrades();
+    expect(legacy.map((t) => t.id)).toEqual([1]);
+    const c = { id: 1, entryOrderId: "a", exitOrderId: "b", before: { qty: 1, entryPrice: 1, exitPrice: 2, pnl: 1 }, after: { qty: 5, entryPrice: 3, exitPrice: 4, pnl: 5 } };
+    await store.applyTradeCorrection(c);
+    await store.applyTradeCorrection({ ...c, after: { ...c.after, qty: 99 } }); // repeat is a no-op
+    expect(await store.getLegacyTrades()).toEqual([]);
+    const { rows } = await client.query<{ qty: number; exit_order_id: string }>(`SELECT qty, exit_order_id FROM trades WHERE id = 1`);
+    expect(rows[0]).toEqual({ qty: 5, exit_order_id: "b" });
+  });
+});
