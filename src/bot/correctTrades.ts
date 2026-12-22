@@ -38,7 +38,6 @@ const MATCH_WINDOW_MS = 90_000;
  */
 export function planTradeCorrections(trades: LegacyTrade[], orders: ClosedOrder[]): CorrectionPlan {
   const plan: CorrectionPlan = { corrections: [], skipped: [] };
-  const used = new Set<string>();
   const find = (symbol: string, side: "buy" | "sell", at: string): ClosedOrder[] =>
     orders.filter(
       (o) =>
@@ -48,10 +47,20 @@ export function planTradeCorrections(trades: LegacyTrade[], orders: ClosedOrder[
         Math.abs(new Date(o.submittedAt).getTime() - new Date(at).getTime()) <= MATCH_WINDOW_MS,
     );
 
-  for (const t of trades) {
+  // An order that two trades both match is ambiguous for both: skip them all.
+  const claims = new Map<string, number>();
+  const matches = trades.map((t) => {
     const long = t.direction === "long";
-    const entries = find(t.symbol, long ? "buy" : "sell", t.entryTime);
-    const exits = find(t.symbol, long ? "sell" : "buy", t.closedAt);
+    return {
+      entries: find(t.symbol, long ? "buy" : "sell", t.entryTime),
+      exits: find(t.symbol, long ? "sell" : "buy", t.closedAt),
+    };
+  });
+  for (const m of matches) for (const o of [...m.entries, ...m.exits]) claims.set(o.id, (claims.get(o.id) ?? 0) + 1);
+
+  for (const [i, t] of trades.entries()) {
+    const long = t.direction === "long";
+    const { entries, exits } = matches[i];
     if (entries.length !== 1 || exits.length !== 1) {
       plan.skipped.push({ id: t.id, reason: `entry matches ${entries.length}, exit matches ${exits.length}` });
       continue;
@@ -66,12 +75,10 @@ export function planTradeCorrections(trades: LegacyTrade[], orders: ClosedOrder[
       plan.skipped.push({ id: t.id, reason: `entry qty ${entry.filledQty} != exit qty ${exit.filledQty}` });
       continue;
     }
-    if (used.has(entry.id) || used.has(exit.id)) {
+    if (claims.get(entry.id)! > 1 || claims.get(exit.id)! > 1) {
       plan.skipped.push({ id: t.id, reason: "order already matched to another trade" });
       continue;
     }
-    used.add(entry.id);
-    used.add(exit.id);
     const qty = exit.filledQty;
     const pnl = (exit.filledAvgPrice - entry.filledAvgPrice) * qty * (long ? 1 : -1);
     plan.corrections.push({

@@ -35,3 +35,12 @@ describe("planTradeCorrections (#48)", () => {
     expect(planTradeCorrections([t40], [buy, order("o2", "sell", "2026-12-09T19:18:19Z", 438, 1, "QQQ")]).corrections).toEqual([]);
   });
 });
+
+describe("planTradeCorrections shared orders (#48)", () => {
+  it("skips every trade that matches the same order", () => {
+    const twin = { ...t40, id: 41 };
+    const { corrections, skipped } = planTradeCorrections([t40, twin], [buy, sell]);
+    expect(corrections).toEqual([]);
+    expect(skipped.map((s) => s.id)).toEqual([40, 41]);
+  });
+});

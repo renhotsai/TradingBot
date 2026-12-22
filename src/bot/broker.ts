@@ -297,11 +297,12 @@ export class AlpacaBroker implements Broker {
   async getClosedOrders(after: string, until: string): Promise<ClosedOrder[]> {
     type Raw = { id: string; symbol: string; side: string; status: string; filled_qty: string; filled_avg_price: string | null; submitted_at: string };
     const out: ClosedOrder[] = [];
-    // shortcut: 5 pages x 500 orders; one-off backfill windows are small, widen if it ever truncates.
-    let cursor = after;
-    for (let page = 0; page < 5; page++) {
+    // Pages by `until` (exclusive, newest first) so same-timestamp orders can't fall between pages.
+    let end = until;
+    for (let page = 0; ; page++) {
+      if (page === 5) throw new Error("getClosedOrders: more than 2500 orders in window, narrow the ids");
       const raw = await this.request<Raw[]>(
-        `${this.baseUrl}/v2/orders?status=closed&direction=asc&limit=500&after=${encodeURIComponent(cursor)}&until=${encodeURIComponent(until)}`,
+        `${this.baseUrl}/v2/orders?status=closed&direction=desc&limit=500&after=${encodeURIComponent(after)}&until=${encodeURIComponent(end)}`,
       );
       for (const o of raw) {
         out.push({
@@ -315,9 +316,9 @@ export class AlpacaBroker implements Broker {
         });
       }
       if (raw.length < 500) break;
-      cursor = raw[raw.length - 1].submitted_at;
+      end = raw[raw.length - 1].submitted_at;
     }
-    return out;
+    return out.sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
   }
 
   async getFills(after: string): Promise<Fill[]> {

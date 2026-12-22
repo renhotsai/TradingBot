@@ -26,7 +26,9 @@ export async function POST(req: NextRequest) {
   try {
     const params = req.nextUrl.searchParams;
     const apply = params.get("apply") === "1";
-    const ids = (params.get("ids") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+    const raw = (params.get("ids") ?? "").split(",").filter(Boolean);
+    if (raw.some((s) => !/^\d{1,9}$/.test(s))) return NextResponse.json({ error: "ids must be comma-separated integers" }, { status: 400 });
+    const ids = raw.map(Number);
     if (apply && ids.length === 0) {
       return NextResponse.json({ error: "apply=1 needs ids=1,2,3" }, { status: 400 });
     }
