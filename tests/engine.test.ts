@@ -9,6 +9,8 @@ const now = new Date("2026-07-20T18:00:00Z");
 
 function meanRevCloses(finalClose: number): number[] {
   return [
+    // History far enough back (and low enough) that the 130-bar trend filter allows a long at 97.5.
+    ...Array.from({ length: 110 }, () => 90),
     ...Array.from({ length: 19 }, (_, i) => (i % 2 === 0 ? 101 : 99)),
     finalClose,
   ];

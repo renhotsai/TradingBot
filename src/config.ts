@@ -105,7 +105,7 @@ export const RISK = {
   /**
    * Total open notional may not exceed this multiple of equity. Without it the
    * 1-ATR sizing on 15-minute bars (ATR ~0.3% of price) piled up to ~4x
-   * leverage; backtest drawdown fell from 55% to 22% with a 1x cap.
+   * leverage; scripts/backtest.ts: test-half drawdown fell from ~26% to ~11% with a 1x cap alone (rough, IEX bars).
    */
   maxLeverage: 1,
   /** After a mean-reversion hard stop, skip new entries on that symbol for this long (8 x 15m bars). */

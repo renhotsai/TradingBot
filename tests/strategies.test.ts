@@ -39,10 +39,10 @@ describe("mean reversion trend filter", () => {
     expect(meanReversionSignal(withHistory(90, 102.5), null, params)).toBe("none");
   });
 
-  it("still enters with the trend, and when there is too little history", () => {
+  it("still enters with the trend; with too little history it stays out", () => {
     expect(meanReversionSignal(withHistory(90, 97.5), null, params)).toBe("long");
     expect(meanReversionSignal(withHistory(110, 102.5), null, params)).toBe("short");
-    expect(meanReversionSignal(meanRevCandles(97.5).candles, null, params)).toBe("long");
+    expect(meanReversionSignal(meanRevCandles(97.5).candles, null, params)).toBe("none");
   });
 });
 

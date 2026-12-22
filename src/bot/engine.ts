@@ -544,6 +544,16 @@ export class TradingEngine {
     await this.openPosition(instrument, decision, candles, account, allPositions, now, report, inFlight);
   }
 
+  /** Market value of open positions plus opens still awaiting fill (not yet in the positions table). */
+  private async openNotional(positions: Position[]): Promise<number> {
+    let total = positions.reduce((sum, p) => sum + p.qty * (p.lastPrice ?? p.entryPrice), 0);
+    for (const po of await this.store.getPendingOrders()) {
+      const inst = INSTRUMENTS.find((i) => i.symbol === po.symbol);
+      if (po.purpose === "open" && inst) total += po.qty * (await this.broker.getLatestPrice(inst));
+    }
+    return total;
+  }
+
   private async openPosition(
     instrument: InstrumentConfig,
     direction: Direction,
@@ -594,7 +604,7 @@ export class TradingEngine {
       atr,
       price: referencePrice,
       isCrypto: instrument.assetClass === "crypto",
-      openNotional: allPositions.reduce((sum, p) => sum + p.qty * (p.lastPrice ?? p.entryPrice), 0),
+      openNotional: await this.openNotional(allPositions),
     });
     if (qty <= 0) {
       report.actions.push(`${instrument.symbol}: sized to 0, skipping entry`);

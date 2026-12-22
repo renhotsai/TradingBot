@@ -80,6 +80,7 @@ function simulate(data: Record<string, Candle[]>, v: Variant, from: number, to: 
     return ms >= from && ms < to;
   });
   const idx: Record<string, Map<string, number>> = {};
+  const lastClose: Record<string, number> = {}; // IEX bars are sparse: carry the last close forward
   for (const s of SYMBOLS) idx[s.symbol] = new Map(data[s.symbol].map((b, i) => [b.time, i]));
   const close = (sym: string, price: number, reason: "stop" | "signal") => {
     const p = pos[sym]!;
@@ -96,6 +97,7 @@ function simulate(data: Record<string, Candle[]>, v: Variant, from: number, to: 
       if (i === undefined) continue;
       const bars = data[symbol];
       const b = bars[i];
+      lastClose[symbol] = b.close;
       const p = pos[symbol];
       if (p) {
         // hard stop first (gap-aware: worse of stop and open)
@@ -116,7 +118,7 @@ function simulate(data: Record<string, Candle[]>, v: Variant, from: number, to: 
         }
         const a = atr(bars, i);
         if (!a || a <= 0) continue;
-        const heldNotional = Object.entries(pos).reduce((s, [sy, q]) => s + (q ? q.qty * data[sy][idx[sy].get(t) ?? 0].close : 0), 0);
+        const heldNotional = Object.entries(pos).reduce((s, [sy, q]) => s + (q ? q.qty * lastClose[sy] : 0), 0);
         const cap = Math.min(v.maxLeverage, BUYING_POWER) * equity - heldNotional;
         const qty = Math.floor(Math.min((equity * 0.01) / a, cap / b.close));
         if (qty <= 0) continue;
@@ -125,7 +127,7 @@ function simulate(data: Record<string, Candle[]>, v: Variant, from: number, to: 
     }
     // mark-to-market for drawdown
     let mtm = equity;
-    for (const [sy, q] of Object.entries(pos)) if (q) mtm += (data[sy][idx[sy].get(t) ?? 0].close - q.entry) * q.qty * q.dir;
+    for (const [sy, q] of Object.entries(pos)) if (q) mtm += (lastClose[sy] - q.entry) * q.qty * q.dir;
     peak = Math.max(peak, mtm);
     maxDd = Math.max(maxDd, (peak - mtm) / peak);
   });
@@ -137,7 +139,7 @@ function run() {
   const data = JSON.parse(readFileSync(DATA, "utf8")) as Record<string, Candle[]>;
   const all = data.SPY.map((b) => Date.parse(b.time));
   const t0 = all[0], t1 = all[all.length - 1] + 1;
-  const split = t0 + (t1 - t0) * 0.6; // fit on first 60%, judge on the rest
+  const split = t0 + (t1 - t0) * 0.6; // variants were compared on both halves; the later 40% is a sanity check, not a clean holdout
   const variants: Variant[] = [
     { name: "baseline (4x, 1ATR)", maxLeverage: 4, trendFilter: false, cooldownBars: 0, stopAtr: 1 },
     { name: "cap 1x", maxLeverage: 1, trendFilter: false, cooldownBars: 0, stopAtr: 1 },

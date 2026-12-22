@@ -12,7 +12,7 @@ export function stdDev(values: number[]): number {
   return Math.sqrt(variance);
 }
 
-/** SMA of the last `bars` closes, or null when there is not enough history (filter off). */
+/** SMA of the last `bars` closes, or null when there is not enough history. */
 function trendSma(candles: Candle[], bars: number): number | null {
   return candles.length < bars ? null : sma(candles.slice(-bars).map((c) => c.close));
 }
@@ -45,8 +45,10 @@ export function meanReversionSignal(
 
   if (sd === 0) return "none";
   const z = (close - mean) / sd;
-  const trend = params.trendBars ? trendSma(candles, params.trendBars) : null;
-  if (z <= -params.zThreshold) return trend === null || close >= trend ? "long" : "none";
-  if (z >= params.zThreshold) return trend === null || close <= trend ? "short" : "none";
+  // Fail closed: with a trend filter configured but too little history, don't enter.
+  const trend = params.trendBars ? trendSma(candles, params.trendBars) : undefined;
+  if (trend === null) return "none";
+  if (z <= -params.zThreshold) return trend === undefined || close >= trend ? "long" : "none";
+  if (z >= params.zThreshold) return trend === undefined || close <= trend ? "short" : "none";
   return "none";
 }
