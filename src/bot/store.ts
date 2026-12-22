@@ -18,8 +18,6 @@ export interface Position {
   trailAtrMult: number | null;
   /** Latest observed price, refreshed each tick; feeds unrealized P&L. */
   lastPrice: number | null;
-  /** Broker order that opened it; null for adopted/legacy positions (#47). */
-  entryOrderId?: string | null;
 }
 
 export interface TradeRecord {
@@ -33,20 +31,6 @@ export interface TradeRecord {
   pnl: number;
   exitReason: "signal" | "hard_stop" | "trail_stop" | "reset";
   entryTime: string;
-  /** Broker order ids of the opening/closing orders; null on legacy rows (#47). */
-  entryOrderId?: string | null;
-  exitOrderId?: string | null;
-}
-
-/** One Alpaca FILL activity (#47). */
-export interface Fill {
-  activityId: string;
-  orderId: string;
-  symbol: string;
-  side: string;
-  qty: number;
-  price: number;
-  time: string;
 }
 
 export interface BotState {
@@ -91,8 +75,6 @@ export interface PendingOrder {
   entryPrice: number | null;
   entryTime: string | null;
   exitReason: TradeRecord["exitReason"] | null;
-  /** For "close": entry order id of the position being closed (#47). */
-  entryOrderId?: string | null;
   createdAt: string;
 }
 
@@ -132,12 +114,4 @@ export interface Store {
   createPendingOrder(order: Omit<PendingOrder, "id">): Promise<PendingOrder>;
   attachBrokerOrderId(id: number, brokerOrderId: string): Promise<void>;
   deletePendingOrder(id: number): Promise<void>;
-  /** #47: stores fills idempotently by activity id. `checked` rows are never alerted on. */
-  insertFills(fills: Fill[], checked: boolean): Promise<void>;
-  /** Time of the newest stored fill, or null when none (first sync). */
-  getLatestFillTime(): Promise<string | null>;
-  getUncheckedFills(olderThan: string): Promise<Fill[]>;
-  markFillsChecked(activityIds: string[]): Promise<void>;
-  /** Every broker order id the bot has recorded (trades, open positions, pending orders). */
-  getKnownOrderIds(): Promise<Set<string>>;
 }

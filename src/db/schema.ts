@@ -1,5 +1,4 @@
 import {
-  boolean,
   date,
   doublePrecision,
   integer,
@@ -24,8 +23,6 @@ export const positions = pgTable("positions", {
   trailStop: doublePrecision("trail_stop"),
   trailAtrMult: doublePrecision("trail_atr_mult"),
   lastPrice: doublePrecision("last_price"),
-  /** #47: broker order that opened it (null for adopted/legacy positions). */
-  entryOrderId: text("entry_order_id"),
 });
 
 export const trades = pgTable("trades", {
@@ -40,9 +37,6 @@ export const trades = pgTable("trades", {
   pnl: doublePrecision("pnl").notNull(),
   exitReason: text("exit_reason").notNull(),
   entryTime: timestamp("entry_time", { withTimezone: true }).notNull(),
-  /** #47: broker order ids of the opening and closing orders (null on legacy rows). */
-  entryOrderId: text("entry_order_id"),
-  exitOrderId: text("exit_order_id"),
 });
 
 export const equitySnapshots = pgTable("equity_snapshots", {
@@ -85,24 +79,7 @@ export const pendingOrders = pgTable("pending_orders", {
   entryPrice: doublePrecision("entry_price"),
   entryTime: timestamp("entry_time", { withTimezone: true }),
   exitReason: text("exit_reason"),
-  /** For "close": the entry order id of the position being closed. */
-  entryOrderId: text("entry_order_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
-});
-
-/**
- * #47: Alpaca FILL activities, synced each tick; the activity id makes the
- * sync idempotent. `checked` = already compared against the bot's own order ids.
- */
-export const fills = pgTable("fills", {
-  activityId: text("activity_id").primaryKey(),
-  orderId: text("order_id").notNull(),
-  symbol: text("symbol").notNull(),
-  side: text("side").notNull(),
-  qty: doublePrecision("qty").notNull(),
-  price: doublePrecision("price").notNull(),
-  time: timestamp("time", { withTimezone: true }).notNull(),
-  checked: boolean("checked").notNull().default(false),
 });
 
 export const botState = pgTable("bot_state", {

@@ -106,9 +106,6 @@ export function tradingDate(now: Date): string {
   }).format(now);
 }
 
-/** How long a fill may stay unmatched before it is reported (#47). */
-const FILL_GRACE_MS = 10 * 60_000;
-
 export class TradingEngine {
   constructor(
     private readonly broker: Broker,
@@ -233,13 +230,6 @@ export class TradingEngine {
       }
     }
 
-    // ---- Phase 2.5: mirror Alpaca fills, flag any not tied to a bot order (#47) ----
-    try {
-      await this.syncFills(now, report);
-    } catch (e) {
-      report.errors.push(`fills-sync: ${message(e)}`);
-    }
-
     // ---- Phase 3: accounting + heartbeat ----
     try {
       const lastSnapshot = await this.store.getLatestEquitySnapshotTime();
@@ -306,7 +296,7 @@ export class TradingEngine {
 
         // Partial fills also carry a price; wait for the final filled_qty (#32).
         if (status.status === "filled" && status.filledAvgPrice !== null) {
-          await this.finalizePendingOrder(po, status.orderId, status.filledAvgPrice, status.filledQty ?? po.qty, now, report);
+          await this.finalizePendingOrder(po, status.filledAvgPrice, status.filledQty ?? po.qty, now, report);
           continue;
         }
         if (["canceled", "expired", "rejected"].includes(status.status)) {
@@ -314,7 +304,7 @@ export class TradingEngine {
           // is adopted by the sweep; a leftover close keeps its position row.
           if (status.filledAvgPrice !== null && (status.filledQty ?? 0) > 0) {
             report.errors.push(`${po.symbol}: pending ${po.purpose} order ${status.status} after partial fill of ${status.filledQty}/${po.qty}`);
-            await this.finalizePendingOrder(po, status.orderId, status.filledAvgPrice, status.filledQty!, now, report);
+            await this.finalizePendingOrder(po, status.filledAvgPrice, status.filledQty!, now, report);
             continue;
           }
           report.errors.push(`${po.symbol}: pending ${po.purpose} order ${status.status}, dropped`);
@@ -419,47 +409,9 @@ export class TradingEngine {
     }
   }
 
-  /**
-   * Mirrors Alpaca FILL activities into `fills` (idempotent by activity id) and
-   * reports any fill whose order the bot never recorded. The first sync only
-   * backfills, silently: older fills predate order-id tracking (#48 covers them).
-   * A fill gets FILL_GRACE_MS to be matched before it counts, since the order id
-   * is stored a moment after the order is submitted.
-   */
-  private async syncFills(now: Date, report: TickReport): Promise<void> {
-    const latest = await this.store.getLatestFillTime();
-    // Re-read an hour back so a late-reported fill can't be skipped.
-    // First sync: bounded 30-day backfill (not the whole account history).
-    const after = new Date(latest ? new Date(latest).getTime() - 3_600_000 : now.getTime() - 30 * 86_400_000).toISOString();
-    const fetched = await this.broker.getFillActivities(after);
-    const cutoff = new Date(now.getTime() - FILL_GRACE_MS).toISOString();
-    if (latest === null) {
-      // Pre-existing history is stored as already checked; a fill newer than the grace window is still checked.
-      await this.store.insertFills(fetched.filter((f) => f.time < cutoff), true);
-      await this.store.insertFills(fetched.filter((f) => f.time >= cutoff), false);
-    } else {
-      await this.store.insertFills(fetched, false);
-    }
-
-    const unchecked = await this.store.getUncheckedFills(cutoff);
-    if (!unchecked.length) return;
-    // An order submitted but not yet linked to its broker id would look foreign; check next tick.
-    if ((await this.store.getPendingOrders()).some((o) => !o.brokerOrderId)) return;
-    const known = await this.store.getKnownOrderIds();
-    for (const f of unchecked) {
-      if (!known.has(f.orderId)) {
-        report.errors.push(
-          `${f.symbol}: RECONCILE mismatch — Alpaca fill ${f.activityId} (${f.side} ${f.qty} @ ${f.price}, order ${f.orderId}) has no matching bot order`,
-        );
-      }
-    }
-    await this.store.markFillsChecked(unchecked.map((f) => f.activityId));
-  }
-
   /** Writes the positions/trades row for a confirmed fill, then drops the pending record. */
   private async finalizePendingOrder(
     po: PendingOrder,
-    orderId: string,
     fillPrice: number,
     filledQty: number,
     now: Date,
@@ -483,7 +435,6 @@ export class TradingEngine {
             : null,
         trailAtrMult: po.trailAtrMult,
         lastPrice: fillPrice,
-        entryOrderId: orderId,
       };
       await this.store.upsertPosition(position);
       report.actions.push(
@@ -503,8 +454,6 @@ export class TradingEngine {
         pnl,
         exitReason: po.exitReason!,
         entryTime: po.entryTime!,
-        entryOrderId: po.entryOrderId ?? null,
-        exitOrderId: orderId,
       });
       // A close that ended after a partial fill leaves shares open: keep the
       // position (original stops and entry time) with the reduced qty.
@@ -670,7 +619,7 @@ export class TradingEngine {
     }
 
     if (order.filledAvgPrice !== null) {
-      await this.finalizePendingOrder(pending, order.orderId, order.filledAvgPrice, order.filledQty ?? qty, now, report);
+      await this.finalizePendingOrder(pending, order.filledAvgPrice, order.filledQty ?? qty, now, report);
     } else {
       await this.store.attachBrokerOrderId(pending.id, order.orderId);
       inFlight.add(instrument.symbol);
@@ -784,7 +733,6 @@ export class TradingEngine {
       trailAtrMult: null,
       entryPrice: position.entryPrice,
       entryTime: position.entryTime,
-      entryOrderId: position.entryOrderId ?? null,
       exitReason: reason,
       createdAt: now.toISOString(),
     });
@@ -798,7 +746,7 @@ export class TradingEngine {
     }
 
     if (order.filledAvgPrice !== null) {
-      await this.finalizePendingOrder(pending, order.orderId, order.filledAvgPrice, order.filledQty ?? closeQty, now, report);
+      await this.finalizePendingOrder(pending, order.filledAvgPrice, order.filledQty ?? closeQty, now, report);
     } else {
       await this.store.attachBrokerOrderId(pending.id, order.orderId);
       inFlight.add(instrument.symbol);

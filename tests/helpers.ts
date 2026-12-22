@@ -1,7 +1,7 @@
 import type { InstrumentConfig } from "@/config";
 import type { AccountInfo, Broker, BrokerPosition, OrderResult, OrderStatus } from "@/bot/broker";
 import type { Candle } from "@/bot/strategies/types";
-import type { BotState, Fill, PendingOrder, Position, Store, TradeRecord } from "@/bot/store";
+import type { BotState, PendingOrder, Position, Store, TradeRecord } from "@/bot/store";
 
 /**
  * Build `count` candles of `timeframeMinutes` bars ending with a bar that has
@@ -108,12 +108,6 @@ export class FakeBroker implements Broker {
   async getOrderByClientOrderId(clientOrderId: string): Promise<OrderStatus | null> {
     const orderId = this.clientOrderIds.get(clientOrderId);
     return orderId ? this.getOrderStatus(orderId) : null;
-  }
-
-  /** Test helper: Alpaca FILL activities the broker will report. */
-  fillActivities: Fill[] = [];
-  async getFillActivities(after: string | null): Promise<Fill[]> {
-    return this.fillActivities.filter((f) => !after || f.time > after);
   }
 
   async getOpenPositions(): Promise<BrokerPosition[]> {
@@ -266,32 +260,5 @@ export class MemoryStore implements Store {
 
   async deletePendingOrder(id: number): Promise<void> {
     this.pendingOrders.delete(id);
-  }
-
-  fills = new Map<string, Fill & { checked: boolean }>();
-
-  async insertFills(fills: Fill[], checked: boolean): Promise<void> {
-    for (const f of fills) if (!this.fills.has(f.activityId)) this.fills.set(f.activityId, { ...f, checked });
-  }
-
-  async getLatestFillTime(): Promise<string | null> {
-    const times = [...this.fills.values()].map((f) => f.time).sort();
-    return times.length ? times[times.length - 1] : null;
-  }
-
-  async getUncheckedFills(olderThan: string): Promise<Fill[]> {
-    return [...this.fills.values()].filter((f) => !f.checked && f.time < olderThan);
-  }
-
-  async markFillsChecked(ids: string[]): Promise<void> {
-    for (const id of ids) this.fills.get(id)!.checked = true;
-  }
-
-  async getKnownOrderIds(): Promise<Set<string>> {
-    const ids = new Set<string>();
-    for (const t of this.trades) for (const v of [t.entryOrderId, t.exitOrderId]) if (v) ids.add(v);
-    for (const p of this.positions.values()) if (p.entryOrderId) ids.add(p.entryOrderId);
-    for (const o of this.pendingOrders.values()) if (o.brokerOrderId) ids.add(o.brokerOrderId);
-    return ids;
   }
 }

@@ -1,10 +1,9 @@
 import { randomUUID } from "crypto";
-import { and, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, or, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { getDb, schema } from "./index";
 import type {
   BotState,
-  Fill,
   PendingOrder,
   Position,
   Store,
@@ -131,7 +130,6 @@ export class DbStore implements Store {
       trailStop: r.trailStop,
       trailAtrMult: r.trailAtrMult,
       lastPrice: r.lastPrice,
-      entryOrderId: r.entryOrderId,
     }));
   }
 
@@ -149,7 +147,6 @@ export class DbStore implements Store {
       trailStop: p.trailStop,
       trailAtrMult: p.trailAtrMult,
       lastPrice: p.lastPrice,
-      entryOrderId: p.entryOrderId ?? null,
     };
     await this.db
       .insert(schema.positions)
@@ -175,8 +172,6 @@ export class DbStore implements Store {
       pnl: t.pnl,
       exitReason: t.exitReason,
       entryTime: new Date(t.entryTime),
-      entryOrderId: t.entryOrderId ?? null,
-      exitOrderId: t.exitOrderId ?? null,
     });
   }
 
@@ -225,7 +220,6 @@ export class DbStore implements Store {
       entryPrice: r.entryPrice,
       entryTime: r.entryTime?.toISOString() ?? null,
       exitReason: r.exitReason as TradeRecord["exitReason"] | null,
-      entryOrderId: r.entryOrderId,
       createdAt: r.createdAt.toISOString(),
     }));
   }
@@ -247,7 +241,6 @@ export class DbStore implements Store {
         entryPrice: order.entryPrice,
         entryTime: order.entryTime ? new Date(order.entryTime) : null,
         exitReason: order.exitReason,
-        entryOrderId: order.entryOrderId ?? null,
         createdAt: new Date(order.createdAt),
       })
       .returning();
@@ -263,52 +256,5 @@ export class DbStore implements Store {
 
   async deletePendingOrder(id: number): Promise<void> {
     await this.db.delete(schema.pendingOrders).where(eq(schema.pendingOrders.id, id));
-  }
-
-  async insertFills(fills: Fill[], checked: boolean): Promise<void> {
-    if (!fills.length) return;
-    await this.db
-      .insert(schema.fills)
-      .values(fills.map((f) => ({ ...f, time: new Date(f.time), checked })))
-      .onConflictDoNothing();
-  }
-
-  async getLatestFillTime(): Promise<string | null> {
-    const [row] = await this.db
-      .select({ time: schema.fills.time })
-      .from(schema.fills)
-      .orderBy(desc(schema.fills.time))
-      .limit(1);
-    return row?.time.toISOString() ?? null;
-  }
-
-  async getUncheckedFills(olderThan: string): Promise<Fill[]> {
-    const rows = await this.db
-      .select()
-      .from(schema.fills)
-      .where(and(eq(schema.fills.checked, false), lt(schema.fills.time, new Date(olderThan))));
-    return rows.map(({ checked: _c, ...r }) => ({ ...r, time: r.time.toISOString() }));
-  }
-
-  async markFillsChecked(activityIds: string[]): Promise<void> {
-    if (!activityIds.length) return;
-    await this.db
-      .update(schema.fills)
-      .set({ checked: true })
-      .where(inArray(schema.fills.activityId, activityIds));
-  }
-
-  async getKnownOrderIds(): Promise<Set<string>> {
-    const [t, p, o] = await Promise.all([
-      this.db.select({ a: schema.trades.entryOrderId, b: schema.trades.exitOrderId }).from(schema.trades),
-      this.db.select({ a: schema.positions.entryOrderId }).from(schema.positions),
-      this.db
-        .select({ a: schema.pendingOrders.brokerOrderId })
-        .from(schema.pendingOrders)
-        .where(isNotNull(schema.pendingOrders.brokerOrderId)),
-    ]);
-    const ids = new Set<string>();
-    for (const r of [...t, ...p, ...o]) for (const v of Object.values(r)) if (v) ids.add(v);
-    return ids;
   }
 }

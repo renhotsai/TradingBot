@@ -92,29 +92,3 @@ describe("DbStore restart reset (#31)", () => {
     expect(rows[0].baseline_equity).toBe(75_000);
   });
 });
-
-describe("DbStore fills (#47)", () => {
-  it("inserts idempotently by activity id and reports known order ids", async () => {
-    const { store } = await freshStore();
-    const f = { activityId: "a1", orderId: "o1", symbol: "SPY", side: "buy", qty: 1, price: 2, time: t0.toISOString() };
-    await store.insertFills([f], false);
-    await store.insertFills([f], true); // duplicate: ignored, stays unchecked
-    expect(await store.getLatestFillTime()).toBe(t0.toISOString());
-    expect(await store.getUncheckedFills(later(60).toISOString())).toEqual([f]);
-    expect(await store.getUncheckedFills(t0.toISOString())).toEqual([]);
-    await store.markFillsChecked(["a1"]);
-    expect(await store.getUncheckedFills(later(60).toISOString())).toEqual([]);
-
-    await store.createPendingOrder({
-      clientOrderId: "c1", brokerOrderId: "o-pending", symbol: "SPY", side: "buy", purpose: "open", qty: 1,
-      strategy: "mean_reversion", direction: "long", atrAtEntry: 1, trailAtrMult: null, entryPrice: null,
-      entryTime: null, exitReason: null, createdAt: t0.toISOString(),
-    });
-    await store.insertTrade({
-      closedAt: t0.toISOString(), symbol: "SPY", strategy: "mean_reversion", direction: "long", qty: 1,
-      entryPrice: 1, exitPrice: 2, pnl: 1, exitReason: "signal", entryTime: t0.toISOString(),
-      entryOrderId: "o-entry", exitOrderId: "o-exit",
-    });
-    expect(await store.getKnownOrderIds()).toEqual(new Set(["o-pending", "o-entry", "o-exit"]));
-  });
-});
