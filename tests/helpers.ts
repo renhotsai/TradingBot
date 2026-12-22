@@ -99,6 +99,13 @@ export class FakeBroker implements Broker {
     return rec;
   }
 
+  cancelled: string[] = [];
+  async cancelOrder(orderId: string): Promise<void> {
+    this.cancelled.push(orderId);
+    const rec = this.orderRecords.get(orderId);
+    if (rec && rec.status !== "filled") this.orderRecords.set(orderId, { ...rec, status: "canceled" });
+  }
+
   async getOrderByClientOrderId(clientOrderId: string): Promise<OrderStatus | null> {
     const orderId = this.clientOrderIds.get(clientOrderId);
     return orderId ? this.getOrderStatus(orderId) : null;

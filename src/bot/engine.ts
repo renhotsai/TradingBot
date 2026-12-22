@@ -72,6 +72,13 @@ export function completedCandles(
 }
 
 /**
+ * A market order that is still unfilled this long after submission is stuck
+ * (e.g. partially filled with the rest never coming): cancel the remainder
+ * and settle on what filled, so the symbol isn't blocked forever (#46).
+ */
+export const PENDING_ORDER_MAX_AGE_MS = 5 * 60_000;
+
+/**
  * Equity snapshots feed the dashboard chart, which doesn't need minute
  * resolution: one row per tick would be ~1,440 rows/day on the free Neon plan.
  */
@@ -135,7 +142,7 @@ export class TradingEngine {
     // (by openPosition/closePosition), so a later phase can't double up on
     // them either: e.g. a Phase 1 stop close followed by a Phase 2 exit
     // signal, which would otherwise flip a long into a short. ----
-    const blockedSymbols = await this.reconcilePendingOrders(now, report);
+    const { blocked: blockedSymbols, live: liveOrderSymbols } = await this.reconcilePendingOrders(now, report);
 
     // ---- Phase 0.5: catch any broker position the DB has no record of at
     // all (manual trade, or a position opened before this reconciliation
@@ -143,7 +150,7 @@ export class TradingEngine {
     // position list, so an untracked position would otherwise sit with no
     // stop-loss protection indefinitely instead of just until the next
     // trade on that symbol. ----
-    await this.adoptUntrackedPositions(now, report, blockedSymbols);
+    await this.adoptUntrackedPositions(now, report, liveOrderSymbols);
 
     // ---- Phase 1: manage stops on open positions (every tick) ----
     for (const position of await this.store.getPositions()) {
@@ -278,18 +285,32 @@ export class TradingEngine {
    * (writing the position/trade row) if the broker confirms a fill, drops it
    * if the broker confirms it never will (canceled/expired/rejected), or
    * leaves it for next time if the broker still shows it working. Returns
-   * the set of symbols that still have an order in flight after this pass.
+   * `blocked`: symbols with a pending record still unresolved (no new orders).
+   * `live`: the subset where the broker itself confirmed a working order —
+   * only those explain an untracked broker position for the adopt sweep.
+   * A pending order older than PENDING_ORDER_MAX_AGE_MS is cancelled and
+   * settled on what filled (#46).
    */
-  private async reconcilePendingOrders(now: Date, report: TickReport): Promise<Set<string>> {
+  private async reconcilePendingOrders(
+    now: Date,
+    report: TickReport,
+  ): Promise<{ blocked: Set<string>; live: Set<string> }> {
     const blocked = new Set<string>();
+    const live = new Set<string>();
     const pending = await this.store.getPendingOrders();
 
     for (const po of pending) {
       try {
-        const status = po.brokerOrderId
+        const stale = now.getTime() - new Date(po.createdAt).getTime() > PENDING_ORDER_MAX_AGE_MS;
+        let status = po.brokerOrderId
           ? await this.broker.getOrderStatus(po.brokerOrderId)
           : await this.broker.getOrderByClientOrderId(po.clientOrderId);
 
+        if (!status && stale) {
+          report.errors.push(`${po.symbol}: pending ${po.purpose} order unknown to broker after ${PENDING_ORDER_MAX_AGE_MS / 60_000} min, dropped`);
+          await this.store.deletePendingOrder(po.id);
+          continue;
+        }
         if (!status) {
           // Broker has no record yet (or the initial submit never reached
           // it). Leave it for the next tick to try again.
@@ -299,6 +320,12 @@ export class TradingEngine {
         if (!po.brokerOrderId) {
           await this.store.attachBrokerOrderId(po.id, status.orderId);
           po.brokerOrderId = status.orderId;
+        }
+
+        if (stale && !FINAL_STATUSES.includes(status.status) && status.status !== "pending_cancel") {
+          report.errors.push(`${po.symbol}: pending ${po.purpose} order still ${status.status} after ${PENDING_ORDER_MAX_AGE_MS / 60_000} min (filled ${status.filledQty ?? 0}/${po.qty}), cancelling the rest`);
+          await this.broker.cancelOrder(status.orderId);
+          status = await this.broker.getOrderStatus(status.orderId);
         }
 
         // Partial fills also carry a price; wait for the final filled_qty (#32).
@@ -319,12 +346,14 @@ export class TradingEngine {
           continue;
         }
         blocked.add(po.symbol);
+        live.add(po.symbol);
       } catch (e) {
         report.errors.push(`reconcile ${po.symbol}: ${message(e)}`);
         blocked.add(po.symbol);
+        if (po.brokerOrderId) live.add(po.symbol); // order exists at the broker, just unreadable now
       }
     }
-    return blocked;
+    return { blocked, live };
   }
 
   /**
@@ -337,7 +366,7 @@ export class TradingEngine {
   private async adoptUntrackedPositions(
     now: Date,
     report: TickReport,
-    blockedSymbols: Set<string>,
+    liveOrderSymbols: Set<string>,
   ): Promise<void> {
     let brokerPositions: BrokerPosition[];
     try {
@@ -356,7 +385,7 @@ export class TradingEngine {
     for (const bp of brokerPositions) {
       if (dbSymbols.has(normalizeSymbol(bp.symbol))) continue;
       // An order still in flight (e.g. partially filled) explains this position.
-      if ([...blockedSymbols].some((s) => normalizeSymbol(s) === normalizeSymbol(bp.symbol))) continue;
+      if ([...liveOrderSymbols].some((s) => normalizeSymbol(s) === normalizeSymbol(bp.symbol))) continue;
 
       const instrument = INSTRUMENTS.find((i) => normalizeSymbol(i.symbol) === normalizeSymbol(bp.symbol));
       if (!instrument) {
@@ -767,6 +796,8 @@ export class TradingEngine {
     }
   }
 }
+
+const FINAL_STATUSES = ["filled", "canceled", "expired", "rejected"];
 
 function message(e: unknown): string {
   return errorText(e);
