@@ -18,6 +18,8 @@ export interface Position {
   trailAtrMult: number | null;
   /** Latest observed price, refreshed each tick; feeds unrealized P&L. */
   lastPrice: number | null;
+  /** Alpaca order that opened the position; null for adopted/legacy rows (#47). */
+  entryOrderId: string | null;
 }
 
 export interface TradeRecord {
@@ -31,6 +33,21 @@ export interface TradeRecord {
   pnl: number;
   exitReason: "signal" | "hard_stop" | "trail_stop" | "reset";
   entryTime: string;
+  /** Alpaca order ids of the opening and closing orders; null on legacy rows (#47). */
+  entryOrderId: string | null;
+  exitOrderId: string | null;
+}
+
+/** One execution reported by Alpaca's account activities (#47). */
+export interface Fill {
+  /** Alpaca activity id. */
+  id: string;
+  orderId: string;
+  symbol: string;
+  side: "buy" | "sell";
+  qty: number;
+  price: number;
+  transactionTime: string;
 }
 
 export interface BotState {
@@ -75,6 +92,8 @@ export interface PendingOrder {
   entryPrice: number | null;
   entryTime: string | null;
   exitReason: TradeRecord["exitReason"] | null;
+  /** Set for "close" orders — the order that opened the position being closed. */
+  entryOrderId: string | null;
   createdAt: string;
 }
 
@@ -114,4 +133,13 @@ export interface Store {
   createPendingOrder(order: Omit<PendingOrder, "id">): Promise<PendingOrder>;
   attachBrokerOrderId(id: number, brokerOrderId: string): Promise<void>;
   deletePendingOrder(id: number): Promise<void>;
+  /** Transaction time of the newest synced fill, or null if none (#47). */
+  getLatestFillTime(): Promise<string | null>;
+  /** Stores fills idempotently by activity id; returns only the ones that were new. */
+  insertFills(fills: Fill[]): Promise<Fill[]>;
+  /** Fills not yet orphan-checked whose transaction time is at or before `before`. */
+  getUncheckedFills(before: string): Promise<Fill[]>;
+  markFillsChecked(ids: string[], at: string): Promise<void>;
+  /** Of these Alpaca order ids, the ones no trade, open position or pending order knows about. */
+  untrackedOrderIds(orderIds: string[]): Promise<string[]>;
 }

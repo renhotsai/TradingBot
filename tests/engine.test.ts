@@ -28,6 +28,7 @@ function openPosition(overrides: Partial<Position>): Position {
     symbol: "SPY",
     strategy: "mean_reversion",
     direction: "long",
+    entryOrderId: null,
     qty: 100,
     entryPrice: 97.4,
     entryTime: "2026-07-20T15:00:00Z",
@@ -104,6 +105,30 @@ describe("TradingEngine.runTick", () => {
     const trade = store.trades[0];
     expect(trade.exitReason).toBe("hard_stop");
     expect(trade.pnl).toBeCloseTo((95.0 - 97.4) * 100, 10);
+  });
+
+  it("records Alpaca order ids on the position and the closed trade, with no orphan-fill alert (#47)", async () => {
+    broker.bars.set("SPY", makeCandles({ closes: meanRevCloses(97.5), timeframeMinutes: 15, now }));
+    broker.prices.set("SPY", 97.4);
+    expect((await engine.runTick(now)).errors).toEqual([]);
+    expect(store.positions.get("SPY")!.entryOrderId).toBe("fake-1");
+
+    broker.prices.set("SPY", 90); // below the hard stop
+    const later = new Date(now.getTime() + 60_000);
+    expect((await engine.runTick(later)).errors).toEqual([]);
+    expect(store.trades).toHaveLength(1);
+    expect(store.trades[0]).toMatchObject({ entryOrderId: "fake-1", exitOrderId: "fake-2" });
+    expect(store.fills.map((f) => f.orderId)).toEqual(["fake-1", "fake-2"]);
+  });
+
+  it("flags a fill no trade, position or pending order knows about, once (#47)", async () => {
+    broker.fills.push({
+      id: "act-x", orderId: "ghost", symbol: "SPY", side: "buy", qty: 5, price: 100,
+      transactionTime: new Date(now.getTime() - 4 * 60_000).toISOString(),
+    });
+    const first = await engine.runTick(now);
+    expect(first.errors.join(" ")).toContain("FILL without a trade: order ghost");
+    expect((await engine.runTick(new Date(now.getTime() + 60_000))).errors).toEqual([]);
   });
 
   it("exits a mean-reversion long once price returns to the moving average", async () => {
